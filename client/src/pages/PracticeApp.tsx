@@ -191,6 +191,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
 
   const coachAnalysis = useMemo(() => {
     if (!settings.showHints) return null;
+    const humanStack = view.players.find((p) => p.playerId === 'human')?.stack;
     return analyzeSituationForCoach({
       state: view,
       playerId: view.myPlayerId,
@@ -202,6 +203,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       potSize: view.totalPot,
       currentBet: view.currentBet,
       bigBlind: view.config.bigBlind,
+      stack: humanStack,
     });
   }, [settings.showHints, view, myPosition]);
 

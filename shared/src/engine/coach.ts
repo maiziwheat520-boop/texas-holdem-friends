@@ -184,9 +184,14 @@ export function analyzeSituationForCoach(params: SquidContext & {
   potSize: number;
   currentBet: number;
   bigBlind: number;
+  stack?: number;
 }): CoachAnalysis | null {
   const { holeCards, communityCards, street, position, legal, potSize, currentBet, bigBlind } = params;
   if (!holeCards || street === 'waiting' || street === 'showdown') return null;
+
+  const resolvedStack = params.stack ?? bigBlind * 100;
+  const stackBB = Math.round((resolvedStack / Math.max(1, bigBlind)) * 10) / 10;
+  const spr = potSize > 0 ? resolvedStack / potSize : 99;
 
   const notation = formatHandNotation(holeCards);
   const positionLabel = POSITION_DESC[position];
@@ -206,7 +211,22 @@ export function analyzeSituationForCoach(params: SquidContext & {
     let recommendedAction = '过牌 / 弃牌';
     let verdict: CoachAnalysis['verdict'] = 'neutral';
 
-    if (score >= 0.78) {
+    if (stackBB <= 14) {
+      const pushThreshold = isLate || position === 'SB' ? 0.50 : 0.58;
+      if (score >= pushThreshold) {
+        verdict = 'good';
+        recommendedAction = `全下 (Push ${stackBB}BB)`;
+        recommendation = `当前仅剩 ${stackBB}BB（短码 Push/Fold 区间），${notation} 建议直接全下最大化弃牌率与收益。`;
+      } else if (legal?.canCheck) {
+        verdict = 'neutral';
+        recommendedAction = '免费过牌';
+        recommendation = `仅剩 ${stackBB}BB，${notation} 免费过牌看翻牌即可，避免平跟套池。`;
+      } else {
+        verdict = 'caution';
+        recommendedAction = '弃牌 (保留短码)';
+        recommendation = `仅剩 ${stackBB}BB，${notation} 牌力不足以推全下，不要平跟消耗宝贵筹码，直接弃牌。`;
+      }
+    } else if (score >= 0.78) {
       verdict = 'good';
       recommendedAction = facingRaise ? '3-Bet 加注' : '加注（2.5~3BB）';
       recommendation = facingRaise
@@ -227,10 +247,11 @@ export function analyzeSituationForCoach(params: SquidContext & {
         : legal?.canCheck
         ? '过牌'
         : '谨慎弃牌';
+      const deepNote = stackBB >= 80 ? `（深筹码 ${stackBB}BB 隐含赔率充足）` : '';
       recommendation = isLate
         ? `${notation} 在后位（${position}）可主动加注偷盲；面对前位大加注需谨慎。`
         : isBlinds && potOddsPct !== null && potOddsPct <= 28
-        ? `${notation} 在大盲/小盲赔率较好（需 ${potOddsPct}% 胜率），可便宜防守看翻牌。`
+        ? `${notation} 在大盲/小盲赔率较好（需 ${potOddsPct}% 胜率）${deepNote}，可便宜防守看翻牌。`
         : `${notation} 属于边缘牌，在早位（UTG/MP）面对加注建议直接弃牌。`;
     } else {
       verdict = 'caution';
@@ -322,26 +343,39 @@ export function analyzeSituationForCoach(params: SquidContext & {
   let recommendedAction = '过牌';
   let verdict: CoachAnalysis['verdict'] = 'neutral';
 
+  const sprNote = spr <= 1.3 ? `（低 SPR=${spr.toFixed(1)} 已套池）` : '';
+
   if (effectiveRank >= 6) {
     verdict = 'good';
-    recommendedAction = legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
-    recommendation = `你已击中 ${handNameZh}${boardNote}，属极强成牌。建议主动构建底池拿价值。`;
+    recommendedAction = spr <= 1.3 ? '全下拿价值 (All-in)' : legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
+    recommendation = `你已击中 ${handNameZh}${boardNote}${sprNote}，属极强成牌。${spr <= 1.3 ? '筹码底池比很低，直接全下即可。' : '建议主动构建底池拿价值。'}`;
   } else if (effectiveRank >= 3) {
-    if (highBoardThreat) {
+    if (highBoardThreat && spr > 1.3) {
       verdict = 'neutral';
       recommendedAction = legal?.canCheck ? '过牌控池' : '谨慎跟注 / 防守';
       recommendation = `你有 ${handNameZh}，但${boardWarnings.join('且')}，面对重注切勿盲目打光。`;
     } else {
       verdict = 'good';
-      recommendedAction = legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
-      recommendation = `你已击中 ${handNameZh}${boardNote}，属强成牌。建议主动下 1/2~2/3 底池拿价值。`;
+      recommendedAction = spr <= 1.3 ? '全下 (All-in)' : legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
+      recommendation = `你已击中 ${handNameZh}${boardNote}${sprNote}，属强成牌。${spr <= 1.3 ? '已套池，直接全下获取价值。' : '建议主动下 1/2~2/3 底池拿价值。'}`;
     }
   } else if (effectiveRank === 2) {
-    verdict = highBoardThreat ? 'neutral' : 'good';
-    recommendedAction = legal?.canCheck ? '过牌控池或小注试探' : highBoardThreat ? '谨慎跟注或弃牌' : '适度跟注';
+    verdict = highBoardThreat && spr > 1.3 ? 'neutral' : 'good';
+    recommendedAction =
+      spr <= 1.3
+        ? '直接全下 / 接全下 (已套池)'
+        : legal?.canCheck
+        ? '过牌控池或小注试探'
+        : highBoardThreat
+        ? '谨慎跟注或弃牌'
+        : '适度跟注';
     const extra = drawDesc.length ? ` + ${drawDesc.join('、')}` : '';
-    recommendation = `当前为 ${handNameZh}${extra}${boardNote}。${
-      highBoardThreat ? '危险牌面单对子价值大降，避免面对重注硬跟。' : '有摊牌价值，控制好底池大小。'
+    recommendation = `当前为 ${handNameZh}${extra}${boardNote}${sprNote}。${
+      spr <= 1.3
+        ? '剩余筹码不足 1.3 倍底池，成对已有足够权益直接打光。'
+        : highBoardThreat
+        ? '危险牌面单对子价值大降，避免面对重注硬跟。'
+        : '有摊牌价值，控制好底池大小。'
     }`;
   } else if (estimatedEquityPct !== null && potOddsPct !== null) {
     if (estimatedEquityPct >= potOddsPct) {
@@ -443,6 +477,16 @@ export function evaluateUserDecision(params: {
         recommendedActionLabel: analysis.recommendedAction,
         mathSummary,
         explanation: `${analysis.handNotation} 在 ${analysis.position} 位面对下注长期亏损，建议直接弃牌。`,
+      };
+    }
+    if (score >= 0.56 && action === 'allin' && analysis.recommendedAction.includes('Push')) {
+      return {
+        grade: 'good',
+        title: '+EV 决策：标准短码全下',
+        yourActionLabel,
+        recommendedActionLabel: analysis.recommendedAction,
+        mathSummary,
+        explanation: analysis.recommendation,
       };
     }
     if (score >= 0.62 && (action === 'raise' || action === 'bet')) {

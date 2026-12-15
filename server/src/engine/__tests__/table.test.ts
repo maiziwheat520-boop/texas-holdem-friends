@@ -483,4 +483,29 @@ describe('Upgraded Bot AI', () => {
     expect(fourFlushAnalysis.verdict).toBe('neutral');
     expect(fourFlushAnalysis.recommendation).toContain('4张同花');
   });
+
+  it('recommends short-stack Push (All-in) when <= 14BB preflop', () => {
+    const shortAnalysis = analyzeSituationForCoach({
+      holeCards: ['As', 'Kd'],
+      communityCards: [],
+      street: 'preflop',
+      position: 'CO',
+      legal: {
+        canFold: true,
+        canCheck: false,
+        canCall: true,
+        callAmount: 20,
+        canBet: false,
+        canRaise: true,
+        minBetOrRaiseTo: 40,
+        maxBetOrRaiseTo: 200,
+      },
+      potSize: 30,
+      currentBet: 20,
+      bigBlind: 20,
+      stack: 200, // 10BB
+    })!;
+    expect(shortAnalysis.verdict).toBe('good');
+    expect(shortAnalysis.recommendedAction).toContain('Push');
+  });
 });
