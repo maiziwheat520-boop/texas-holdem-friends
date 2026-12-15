@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Settings2, X } from 'lucide-react';
+import { DEEPSTACK_PROS, type SquidConfig } from '@texas/shared';
+import { SquidSettings } from './SquidSettings';
 
 export interface PracticeSettings {
   playerCount: 2 | 6 | 9;
@@ -8,34 +10,32 @@ export interface PracticeSettings {
   startingStack: number;
   botSpeedMs: number;
   showHints: boolean;
+  squid: SquidConfig;
 }
 
 interface PracticeSetupModalProps {
-  open: boolean;
   current: PracticeSettings;
   onClose: () => void;
   onApply: (next: PracticeSettings) => void;
 }
 
-export function PracticeSetupModal({ open, current, onClose, onApply }: PracticeSetupModalProps) {
+export function PracticeSetupModal({ current, onClose, onApply }: PracticeSetupModalProps) {
   const [draft, setDraft] = useState<PracticeSettings>(current);
-
-  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl">
+      <div role="dialog" aria-label="牌桌设置" className="flex max-h-[92dvh] w-full max-w-md flex-col rounded-2xl bg-slate-900 border border-slate-700 p-4 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2 text-lg font-bold text-white">
             <Settings2 className="w-5 h-5 text-emerald-400" />
             <span>牌桌设置</span>
           </div>
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-white">
+          <button aria-label="关闭设置" onClick={onClose} className="p-1 text-slate-400 hover:text-white">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="space-y-4 text-sm">
+        <div className="space-y-4 overflow-y-auto pr-1 text-sm">
           <div>
             <label className="block text-slate-300 mb-1.5 font-medium">桌型人数</label>
             <div className="grid grid-cols-3 gap-2">
@@ -54,6 +54,29 @@ export function PracticeSetupModal({ open, current, onClose, onApply }: Practice
               ))}
             </div>
           </div>
+
+          <section>
+            <h3 className="mb-2 text-xs font-medium text-emerald-300">DeepStack 明星阵容 · {draft.playerCount - 1} 位 AI</h3>
+            <ul className="grid grid-cols-2 gap-2">
+              {DEEPSTACK_PROS.slice(0, draft.playerCount - 1).map(pro => (
+                <li key={pro.playerId} className="flex items-center gap-1.5" title={pro.tagline}>
+                  <span style={{ backgroundColor: pro.themeColor }} className="grid size-7 shrink-0 place-items-center rounded-full text-xs font-black text-white">
+                    {pro.badge}
+                  </span>
+                  <div>
+                    <div className="text-xs font-semibold">{pro.nickname}</div>
+                    <div className="text-[10px] text-slate-400">{pro.title}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <SquidSettings config={draft.squid}
+            onChange={patch => setDraft({ ...draft, squid: { ...draft.squid, ...patch } })} />
+          {draft.squid.enabled && draft.playerCount < 3 && (
+            <p className="text-xs text-amber-300">鱿鱼模式满 3 人自动开启，请选择 6 人或 9 人桌。</p>
+          )}
 
           <div>
             <label className="block text-slate-300 mb-1.5 font-medium">盲注级别 (SB / BB)</label>
@@ -123,7 +146,7 @@ export function PracticeSetupModal({ open, current, onClose, onApply }: Practice
           </label>
         </div>
 
-        <div className="mt-6 flex gap-2">
+        <div className="mt-4 flex gap-2 text-sm">
           <button
             onClick={onClose}
             className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-medium hover:bg-slate-700"

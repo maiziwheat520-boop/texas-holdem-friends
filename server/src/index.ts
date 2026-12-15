@@ -164,6 +164,29 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('room:update_squid', (payload, ack) => {
+    try {
+      const room = roomManager.updateSquid(socket.id, payload);
+      const { config, pendingConfig, active } = room.table.squid;
+      const next = pendingConfig ?? config;
+      const mode = next.variant === 'deepstack'
+        ? `DeepStack，首手双鱼${next.firstHandDouble ? '开' : '关'}，首条和第三条亮牌${next.revealOnMilestones ? '开' : '关'}`
+        : '经典站立';
+      const setting = next.enabled ? `${mode}，每条 ${next.bountyBB} BB` : '关闭';
+      const when = pendingConfig ? (active ? '下轮生效' : '下一手生效') : '立即生效';
+      io.to(room.roomCode).emit('chat_message', {
+        id: randomBytes(4).toString('hex'),
+        playerId: 'system',
+        nickname: '系统',
+        text: `房主更新了鱿鱼设置（${setting}），${when}。`,
+        timestamp: Date.now(),
+      });
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '更新鱿鱼设置失败' });
+    }
+  });
+
   socket.on('kick_player', (payload, ack) => {
     try {
       const { kickedSocketId } = roomManager.kickPlayer(socket.id, payload.playerId);

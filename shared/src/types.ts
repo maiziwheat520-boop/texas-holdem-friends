@@ -6,6 +6,55 @@ export type PlayerStatus = 'waiting' | 'playing' | 'folded' | 'allin' | 'away';
 export type ActionType = 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'allin';
 export type Street = 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
 
+export interface SquidConfig {
+  enabled: boolean;
+  variant: 'deepstack' | 'classic';
+  bountyBB: number;
+  firstHandDouble: boolean;
+  revealOnMilestones: boolean;
+}
+
+export interface SquidSettlement {
+  roundNumber: number;
+  variant: SquidConfig['variant'];
+  bountyChips: number;
+  losers: string[];
+  transfers: {
+    fromId: string;
+    fromName: string;
+    toId: string;
+    toName: string;
+    amount: number;
+    squids: number;
+    multiplier: number;
+  }[];
+  netByPlayer: Record<string, number>;
+  allSafe: boolean;
+}
+
+export interface SquidRoundState {
+  config: SquidConfig;
+  pendingConfig: SquidConfig | null;
+  roundNumber: number;
+  active: boolean;
+  bountyChips: number;
+  totalSquids: number;
+  remainingSquids: number;
+  pendingBonusSquids: number;
+  isFirstHand: boolean;
+  counts: Record<string, number>;
+  multipliers: Record<string, number>;
+  lastHandAward: {
+    winnerId: string | null;
+    awarded: number;
+    splitCarryOver: number;
+    forcedReveal: boolean;
+    newTotal: number;
+    multiplier: number;
+  } | null;
+  lastSettlement: SquidSettlement | null;
+}
+
 export interface RoomConfig {
   smallBlind: number;
   bigBlind: number;
@@ -70,6 +119,7 @@ export interface LegalActionsInfo {
 }
 
 export interface TableStateView {
+  squid?: SquidRoundState;
   roomCode: string;
   hostPlayerId: string;
   config: RoomConfig;
@@ -160,6 +210,11 @@ export interface ClientToServerEvents {
 
   update_config: (
     payload: Partial<RoomConfig> & { isPaused?: boolean },
+    ack?: (res: { ok: boolean; error?: string }) => void
+  ) => void;
+
+  'room:update_squid': (
+    payload: Partial<SquidConfig>,
     ack?: (res: { ok: boolean; error?: string }) => void
   ) => void;
 

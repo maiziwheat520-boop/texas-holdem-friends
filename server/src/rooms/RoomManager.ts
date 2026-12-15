@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import type {
   ActionType,
   RoomConfig,
+  SquidConfig,
   TableStateView,
 } from '@texas/shared';
 import { PokerTable } from '../engine/table.js';
@@ -345,6 +346,16 @@ export class RoomManager {
       room.table.addRebuy(targetPlayerId, req.amount);
       this.scheduleAutoStartIfReady(room);
     }
+    this.onStateChanged(room);
+    return room;
+  }
+
+  updateSquid(socketId: string, patch: Partial<SquidConfig>): RoomSession {
+    const { room, playerId } = this.requireContext(socketId);
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以修改鱿鱼设置');
+    }
+    room.table.updateSquidConfig(patch);
     this.onStateChanged(room);
     return room;
   }

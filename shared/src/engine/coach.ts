@@ -1,6 +1,9 @@
-import { Hand } from 'pokersolver';
+import solver from 'pokersolver';
 import type { ActionType, Card, LegalActionsInfo, Street } from '../types.js';
 import { preflopStrength } from './bot.js';
+import { squidPressure, type SquidContext } from './squid.js';
+
+const { Hand } = solver;
 
 export type TablePosition = 'BTN' | 'SB' | 'BB' | 'UTG' | 'MP' | 'CO';
 
@@ -161,7 +164,18 @@ function estimateOuts(holeCards: [Card, Card], communityCards: Card[]): { outs: 
   return { outs, drawDesc };
 }
 
-export function analyzeSituationForCoach(params: {
+function squidAdvice(params: SquidContext): string {
+  switch (squidPressure(params)) {
+    case 'bubble': return ' 鱿鱼泡沫期，你仍是 0 鱼，留意后位抢盲机会，只有独赢主池才能拿鱼。';
+    case 'unsafe': return ' 你还在 0 鱼区，优先争取有位置的主池。';
+    case 'double': return ' 再拿一条鱼就能翻倍，注意 0 鱼对手可能加大诈唬。';
+    case 'safe': return ' 你已有鱼，提防 0 鱼对手为抢主池而诈唬。';
+    case 'allSafe': return ' 全桌已有鱼，本轮无需支付鱿鱼赏金。';
+    default: return '';
+  }
+}
+
+export function analyzeSituationForCoach(params: SquidContext & {
   holeCards: [Card, Card] | null;
   communityCards: Card[];
   street: Street;
@@ -235,7 +249,7 @@ export function analyzeSituationForCoach(params: {
       estimatedEquityPct: null,
       potOddsPct,
       recommendedAction,
-      recommendation,
+      recommendation: recommendation + squidAdvice(params),
       verdict,
     };
   }
@@ -290,7 +304,7 @@ export function analyzeSituationForCoach(params: {
     estimatedEquityPct,
     potOddsPct,
     recommendedAction,
-    recommendation,
+    recommendation: recommendation + squidAdvice(params),
     verdict,
   };
 }

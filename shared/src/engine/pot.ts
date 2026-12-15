@@ -1,5 +1,7 @@
-import { Hand } from 'pokersolver';
+import solver from 'pokersolver';
 import type { Card, PotInfo, WinnerInfo } from '../types.js';
+
+const { Hand } = solver;
 
 export interface PlayerContribution {
   playerId: string;

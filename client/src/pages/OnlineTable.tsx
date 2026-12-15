@@ -14,23 +14,21 @@ import {
   UserMinus,
   X,
 } from 'lucide-react';
-import type { ActionType, ChatMessage, PublicPlayerView, TableStateView } from '@texas/shared';
+import {
+  DEFAULT_SQUID_CONFIG,
+  type ActionType,
+  type ChatMessage,
+  type PublicPlayerView,
+  type SquidConfig,
+  type TableStateView,
+} from '@texas/shared';
+import { getSeatPositions } from '../lib/seatPositions';
+import { SquidBadge, SquidBanner } from '../components/SquidBanner';
+import { SquidSettings } from '../components/SquidSettings';
 import { getSocket } from '../lib/socket';
 import { PlayingCard } from '../components/PlayingCard';
 import { LedgerModal } from '../components/LedgerModal';
 import { clearSavedTableToken, type TableSession } from './EntryGate';
-
-const SEAT_COORDS_9: { top: string; left: string }[] = [
-  { top: '87%', left: '50%' },
-  { top: '76%', left: '16%' },
-  { top: '48%', left: '9%' },
-  { top: '20%', left: '18%' },
-  { top: '8%', left: '38%' },
-  { top: '8%', left: '62%' },
-  { top: '20%', left: '82%' },
-  { top: '48%', left: '91%' },
-  { top: '76%', left: '84%' },
-];
 
 const ACTION_LABEL: Record<ActionType, string> = {
   fold: '弃牌',
@@ -59,6 +57,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
   const [rebuyAmount, setRebuyAmount] = useState(2000);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
+  const [squidError, setSquidError] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -142,6 +141,13 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
     });
   };
 
+  const updateSquid = (patch: Partial<SquidConfig>) => {
+    setSquidError(null);
+    getSocket().emit('room:update_squid', patch, res => {
+      if (!res.ok) setSquidError(res.error || '鱿鱼设置保存失败');
+    });
+  };
+
   const handleAction = (action: ActionType, amount?: number) => {
     if (!view) return;
     getSocket().emit(
@@ -197,6 +203,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
   const isHost = view.hostPlayerId === view.myPlayerId;
   const maxSeats = view.config.maxPlayers;
+  const seatPositions = getSeatPositions(maxSeats);
   const rotateOffset = view.mySeat ?? 0;
   const isMyTurn = view.currentTurnSeat !== null && view.currentTurnSeat === view.mySeat && view.legalActions !== null;
   const legal = view.legalActions;
@@ -205,7 +212,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
     view.turnDeadlineMs !== null ? Math.max(0, Math.ceil((view.turnDeadlineMs - nowMs) / 1000)) : null;
 
   return (
-    <div className="h-dvh flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="h-dvh flex flex-col bg-slate-950 text-slate-100 overflow-y-auto">
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-2">
@@ -260,6 +267,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
           {isHost && (
             <button
               onClick={() => setHostOpen(true)}
+              aria-label="房主管理"
               className="relative p-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 flex items-center gap-1 text-xs"
             >
               <Settings className="w-4 h-4" />
@@ -280,17 +288,18 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
           </button>
         </div>
       </header>
+      <SquidBanner view={view} />
 
       {/* Felt Table */}
-      <main className="relative flex-1 flex items-center justify-center px-2 py-2 overflow-hidden">
-        <div className="relative w-full max-w-4xl h-full max-h-[540px] flex items-center justify-center">
+      <main className="relative min-h-[412px] flex-1 flex items-center justify-center px-2 py-2">
+        <div className="table-layout relative w-full max-w-4xl h-full max-h-[600px] flex items-center justify-center">
           <div className="w-[82%] h-[68%] rounded-[999px] bg-gradient-to-b from-emerald-800 to-emerald-950 border-[10px] border-amber-950/90 shadow-[inset_0_0_50px_rgba(0,0,0,0.6),0_15px_40px_rgba(0,0,0,0.7)] flex flex-col items-center justify-center gap-2 px-4">
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/45 border border-amber-500/30 text-amber-300 text-xs sm:text-sm font-semibold">
               <Coins className="w-3.5 h-3.5" />
               <span>底池: {view.totalPot}</span>
             </div>
 
-            <div className="flex items-center justify-center gap-1.5 sm:gap-2 min-h-[70px]">
+            <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2">
               {Array.from({ length: 5 }).map((_, idx) => {
                 const card = view.communityCards[idx];
                 return card ? (
@@ -305,7 +314,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             </div>
 
             {view.street === 'showdown' && view.lastWinners.length > 0 && (
-              <div className="mt-1 px-3 py-1 rounded-xl bg-black/65 border border-amber-400/40 text-center max-w-xs">
+              <div className="pot-winners mt-1 px-3 py-1 rounded-xl bg-black/65 border border-amber-400/40 text-center max-w-xs">
                 {view.lastWinners.map((pot, i) => (
                   <div key={i} className="text-xs text-amber-200 leading-snug">
                     {pot.winners.map((w) => (
@@ -323,7 +332,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
           {/* 9 Seats rotated so current player sits at bottom */}
           {Array.from({ length: maxSeats }).map((_, realSeat) => {
             const visualIdx = (realSeat - rotateOffset + maxSeats) % maxSeats;
-            const pos = SEAT_COORDS_9[visualIdx] ?? SEAT_COORDS_9[0];
+            const pos = seatPositions[visualIdx] ?? seatPositions[0];
             const player = view.players.find((p) => p.seat === realSeat);
 
             if (!player) {
@@ -331,7 +340,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               return (
                 <button
                   key={`empty-${realSeat}`}
-                  style={{ top: pos.top, left: pos.left }}
+                  style={pos}
+                  data-anchor={pos.top}
                   onClick={() => {
                     setBuyInAmount(view.config.defaultBuyIn);
                     setBuyInSeat(realSeat);
@@ -348,6 +358,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               <OnlineSeatBadge
                 key={player.playerId}
                 player={player}
+                squid={view.squid}
                 pos={pos}
                 isSelf={player.playerId === view.myPlayerId}
                 isTurn={isTurn}
@@ -448,7 +459,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                     step={view.config.smallBlind}
                     value={raiseInput}
                     onChange={(e) => setRaiseInput(Number(e.target.value))}
-                    className="flex-1 accent-emerald-500"
+                    className="min-w-0 flex-1 accent-emerald-500"
                   />
                   <span className="w-14 text-right text-xs font-bold text-amber-300">
                     {raiseInput}
@@ -657,6 +668,17 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               </button>
             </div>
 
+            <div className="space-y-2">
+              <SquidSettings
+                config={view.squid?.pendingConfig ?? view.squid?.config ?? DEFAULT_SQUID_CONFIG}
+                onChange={updateSquid}
+              />
+              {view.squid?.pendingConfig && (
+                <p role="status" className="text-xs text-amber-300">新配置将在下一轮生效</p>
+              )}
+              {squidError && <p role="alert" className="text-xs text-rose-300">{squidError}</p>}
+            </div>
+
             {/* Kick Seated Players */}
             <div className="space-y-2 border-t border-slate-800 pt-3">
               <div className="text-xs font-semibold text-slate-400">在座玩家</div>
@@ -738,6 +760,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
 function OnlineSeatBadge({
   player,
+  squid,
   pos,
   isSelf,
   isTurn,
@@ -749,6 +772,7 @@ function OnlineSeatBadge({
   bigBlind,
 }: {
   player: PublicPlayerView;
+  squid: TableStateView['squid'];
   pos: { top: string; left: string };
   isSelf: boolean;
   isTurn: boolean;
@@ -764,11 +788,12 @@ function OnlineSeatBadge({
 
   return (
     <div
-      style={{ top: pos.top, left: pos.left }}
-      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 z-10"
+      style={pos}
+      data-anchor={pos.top}
+      className="table-seat absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 z-10"
     >
       {player.hasCards && !isFolded && (
-        <div className={`flex ${isSelf ? 'gap-1' : '-space-x-2'}`}>
+        <div className={`seat-cards flex ${cardsToShow ? 'face-up' : 'face-down'} ${isSelf ? 'gap-1' : '-space-x-2'}`}>
           {cardsToShow ? (
             <>
               <PlayingCard card={cardsToShow[0]} size={isSelf ? 'md' : 'xs'} highlight={isWinner} />
@@ -784,9 +809,9 @@ function OnlineSeatBadge({
       )}
 
       <div
-        className={`relative min-w-[96px] sm:min-w-[116px] px-2.5 py-1 rounded-xl border text-center shadow-lg transition ${
+        className={`relative w-full px-1 py-1 rounded-xl border text-center shadow-lg transition ${
           isFolded
-            ? 'bg-slate-900/60 border-slate-800 opacity-55'
+            ? 'bg-slate-900/70 border-slate-800'
             : isWinner
             ? 'bg-amber-950/90 border-amber-400 ring-2 ring-amber-400/50'
             : isTurn
@@ -813,7 +838,8 @@ function OnlineSeatBadge({
           )}
         </div>
 
-        <div className="absolute -top-2 -right-2 flex gap-0.5">
+        <SquidBadge squid={squid} playerId={player.playerId} />
+        <div className="absolute -top-2 -right-1 flex gap-0.5">
           {isDealer && (
             <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center shadow">
               D
@@ -832,7 +858,7 @@ function OnlineSeatBadge({
         </div>
       </div>
 
-      {(player.betThisStreet > 0 || player.lastAction || turnSecondsLeft !== null) && (
+      {(!cardsToShow || isSelf) && (player.betThisStreet > 0 || player.lastAction || turnSecondsLeft !== null) && (
         <div className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[10px] font-medium text-slate-200 whitespace-nowrap flex items-center gap-1.5">
           {(player.betThisStreet > 0 || player.lastAction) && (
             <span>

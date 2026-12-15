@@ -1,6 +1,9 @@
-import { Hand } from 'pokersolver';
+import solver from 'pokersolver';
 import type { ActionType, Card, LegalActionsInfo, Street } from '../types.js';
 import type { TablePosition } from './coach.js';
+import { squidPressure, type SquidContext } from './squid.js';
+
+const { Hand } = solver;
 
 export type BotStyle = 'tag' | 'lag' | 'calling' | 'tight';
 
@@ -10,6 +13,83 @@ export interface BotProfile {
   style: BotStyle;
   tagline: string;
 }
+
+type ChatterEvent = 'allin' | 'big_win' | 'raise';
+type SquidEvent = 'steal' | 'double' | 'bubble';
+
+export interface DeepStackPro extends BotProfile {
+  nameZh?: string;
+  title: string;
+  badge: string;
+  themeColor: string;
+  looseness: number;
+  aggression: number;
+  squidDrive: number;
+  chatter: Record<ChatterEvent, string>;
+  squidChatter: Record<SquidEvent, string>;
+}
+
+// Fictional table talk and tuning for practice play.
+export const DEEPSTACK_PROS: DeepStackPro[] = [
+  {
+    playerId: 'bot1', nickname: 'Phil Ivey', nameZh: '菲尔·艾维', title: '传奇鲨鱼',
+    style: 'tag', tagline: '顶级读牌与精准施压', badge: 'PI', themeColor: '#258DBE',
+    looseness: 0.01, aggression: 0.12, squidDrive: 1,
+    chatter: { raise: '你刚才停了一下。', allin: '到你决定了。', big_win: '这条线读对了。' },
+    squidChatter: { steal: '你不想跟，这条我拿。', double: '第三条，正好翻倍。', bubble: '还没鱼？这注不好跟吧。' },
+  },
+  {
+    playerId: 'bot2', nickname: 'Tan Xuan', nameZh: '谈轩', title: '华语高额激进大师',
+    style: 'lag', tagline: '高频 3-Bet 与重注压迫', badge: 'TX', themeColor: '#EF5146',
+    looseness: 0.07, aggression: 0.21, squidDrive: 1.12,
+    chatter: { raise: '翻前再加一档。', allin: '一次打满！', big_win: '大池才有意思。' },
+    squidChatter: { steal: '想抢鱼？先接个反加。', double: '再抢一条就翻倍！', bubble: '零鱼的，敢接重注吗？' },
+  },
+  {
+    playerId: 'bot3', nickname: 'Elton Tsang', nameZh: '曾杰森', title: '传奇大鳄',
+    style: 'calling', tagline: '深筹抓诈与大池博弈', badge: 'ET', themeColor: '#C68A27',
+    looseness: 0.05, aggression: 0.04, squidDrive: 0.94,
+    chatter: { raise: '筹码还深，慢慢来。', allin: '我看你是空的。', big_win: '这池值得跟到底。' },
+    squidChatter: { steal: '这鱼我跟到底。', double: '翻倍的鱼，值得打大池。', bubble: '零鱼急着偷？我来抓。' },
+  },
+  {
+    playerId: 'bot4', nickname: 'Limitless', title: '线上网战大神',
+    style: 'tag', tagline: '精准平衡与多街施压', badge: '∞', themeColor: '#8962DC',
+    looseness: 0.04, aggression: 0.15, squidDrive: 1.04,
+    chatter: { raise: '这张牌适合再打一枪。', allin: '最后一街，推。', big_win: '三街打完。' },
+    squidChatter: { steal: '抢鱼也得平衡范围。', double: '翻倍了，重算赔率。', bubble: '泡沫期，零鱼得多防守。' },
+  },
+  {
+    playerId: 'bot5', nickname: 'Aaron Zang', nameZh: '臧书奴', title: '冷静深算派',
+    style: 'tight', tagline: '隐蔽慢打与精准价值', badge: 'AZ', themeColor: '#268A78',
+    looseness: -0.05, aggression: -0.06, squidDrive: 0.85,
+    chatter: { raise: '收一点价值。', allin: '等到河牌才推。', big_win: '过牌果然有用。' },
+    squidChatter: { steal: '等你下注，再收鱼。', double: '翻倍的价值算进去了。', bubble: '零鱼也得算跟注成本。' },
+  },
+  {
+    playerId: 'bot6', nickname: 'Wang Ye', nameZh: '王烨', title: '高额娱乐凶手',
+    style: 'lag', tagline: '宽范围入池与出其不意诈唬', badge: 'WY', themeColor: '#DA629F',
+    looseness: 0.11, aggression: 0.12, squidDrive: 1.1,
+    chatter: { raise: '猜猜这把我拿什么？', allin: '来点意外！', big_win: '这牌也能赢。' },
+    squidChatter: { steal: '两张牌就能抢鱼！', double: '翻倍啦，继续玩！', bubble: '零鱼可别被我吓跑。' },
+  },
+  {
+    playerId: 'bot7', nickname: 'Tony Lin', nameZh: '林智', title: '灵活抓鸡派',
+    style: 'calling', tagline: '桌上活跃与反击高手', badge: 'TL', themeColor: '#E17A32',
+    looseness: 0.06, aggression: 0.09, squidDrive: 1.06,
+    chatter: { raise: '轮到我反击啦！', allin: '大招来了！', big_win: '抓到啦！' },
+    squidChatter: { steal: '抓个诈唬，顺手拿鱼！', double: '这条鱼算双份！', bubble: '零鱼想偷盲？我盯着呢！' },
+  },
+  {
+    playerId: 'bot8', nickname: 'Wesley', nameZh: '韦斯利', title: '无畏行动派',
+    style: 'lag', tagline: '爱抢鱿鱼与超池施压', badge: 'W', themeColor: '#4272E6',
+    looseness: 0.09, aggression: 0.22, squidDrive: 1.35,
+    chatter: { raise: '底池还不够大。', allin: '全推，接吗？', big_win: '超池拿下！' },
+    squidChatter: { steal: '超池抢鱼，谁跟？', double: '还有翻倍的鱼？我来！', bubble: '零鱼泡沫，最后一条我也抢！' },
+  },
+];
+
+export const BOT_PROFILES = DEEPSTACK_PROS;
 
 export interface HandHint {
   labelZh: string;
@@ -322,12 +402,16 @@ export function estimateBotThinkMs(params: {
 }
 
 export function pickBotChatter(
-  style: BotStyle,
-  event: 'allin' | 'big_win' | 'raise'
+  style: BotStyle | DeepStackPro,
+  event: ChatterEvent | SquidEvent
 ): string | null {
   // Keep chatter occasional (~18% on big moments) so it feels natural, not noisy
   if (Math.random() > 0.22) return null;
-  const pool: Record<BotStyle, Record<typeof event, string[]>> = {
+  if (event === 'steal' || event === 'double' || event === 'bubble') {
+    return typeof style === 'string' ? null : style.squidChatter[event];
+  }
+  if (typeof style !== 'string') return style.chatter[event];
+  const pool: Record<BotStyle, Record<ChatterEvent, string[]>> = {
     lag: {
       allin: ['来吧，接不接？', '这把拼了！', '头铁推了'],
       big_win: ['轻松拿下~', '节奏舒服', '谢了老板'],
@@ -356,7 +440,7 @@ export function pickBotChatter(
 /**
  * Upgraded position-, stack-, texture-, and aggressor-aware Bot AI decision maker.
  */
-export function decideBotAction(params: {
+export function decideBotAction(params: SquidContext & {
   holeCards: [Card, Card];
   communityCards: Card[];
   street: Street;
@@ -387,15 +471,19 @@ export function decideBotAction(params: {
   const stackBB = stack / Math.max(1, bigBlind);
 
   // Style modifiers (kept balanced so calling stations don't bust in 3 hands)
-  const looseness = style === 'lag' ? 0.06 : style === 'calling' ? 0.04 : style === 'tight' ? -0.07 : 0;
-  const aggression = style === 'lag' ? 0.16 : style === 'tag' ? 0.08 : style === 'calling' ? -0.18 : -0.04;
+  const playerId = params.playerId ?? params.state?.myPlayerId;
+  const pro = DEEPSTACK_PROS.find(p => p.playerId === playerId);
+  const pressure = squidPressure(params);
+  const drive = (pressure === 'bubble' ? 0.18 : pressure === 'double' ? 0.09 : 0) * (pro?.squidDrive ?? 1);
+  const looseness = pro?.looseness ?? (style === 'lag' ? 0.06 : style === 'calling' ? 0.04 : style === 'tight' ? -0.07 : 0);
+  const aggression = (pro?.aggression ?? (style === 'lag' ? 0.16 : style === 'tag' ? 0.08 : style === 'calling' ? -0.18 : -0.04)) + drive;
 
   // === PREFLOP STRATEGY ===
   if (street === 'preflop') {
     const base = preflopStrength(holeCards);
     const posBonus =
       position === 'BTN' ? 0.09 : position === 'CO' ? 0.05 : position === 'UTG' ? -0.06 : 0;
-    const eff = base + posBonus + looseness;
+    const eff = base + posBonus + looseness + drive;
     const facingRaise = currentBet > bigBlind;
     const callBB = legal.callAmount / Math.max(1, bigBlind);
 
@@ -436,7 +524,7 @@ export function decideBotAction(params: {
       const light3BetChance =
         style === 'lag' ? 0.30 : style === 'tag' ? 0.18 : style === 'calling' ? 0.06 : 0.02;
       const isValue3Bet = eff >= 0.73 && r < (eff >= 0.88 ? 0.96 : 0.72 + aggression);
-      const isLight3Bet = eff >= 0.54 && eff < 0.73 && r < light3BetChance;
+      const isLight3Bet = eff >= 0.54 && eff < 0.73 && r < light3BetChance + drive * 1.5;
 
       if ((isValue3Bet || isLight3Bet) && legal.canRaise) {
         const threeBet = clampAmount(
@@ -502,8 +590,8 @@ export function decideBotAction(params: {
     const wantsCBet = street === 'flop' && isPreflopAggressor && r < cbetFreq;
 
     const wantsValueBet = effStrength >= 0.60 && r < 0.78 + aggression;
-    const wantsSemiBluff = isStrongDraw && r < semiBluffFreq;
-    const wantsPureBluff = effStrength < 0.32 && r < bluffFreq;
+    const wantsSemiBluff = isStrongDraw && r < semiBluffFreq + drive;
+    const wantsPureBluff = effStrength < 0.32 && r < bluffFreq + drive * 1.5;
 
     if ((wantsValueBet || wantsSemiBluff || wantsPureBluff || wantsCBet) && legal.canBet) {
       // Polarized overbet occasionally on river with monsters or pure bluffs
@@ -549,7 +637,7 @@ export function decideBotAction(params: {
     }
     // Single-pair / overpair (0.64..0.74) bluff-catches selectively; scary wet boards fold more often
     const baseCatch = style === 'calling' ? 0.55 : style === 'lag' ? 0.38 : style === 'tag' ? 0.25 : 0.10;
-    const bluffCatchChance = Math.max(0.05, baseCatch - scareFactor * 1.2);
+    const bluffCatchChance = Math.max(0.05, baseCatch + drive - scareFactor * 1.2);
     if (effStrength >= 0.64 && legal.canCall && r < bluffCatchChance) {
       return { action: 'call' };
     }
@@ -560,7 +648,7 @@ export function decideBotAction(params: {
   }
 
   // Semi-bluff or pure bluff-raise vs non-heavy bet (adds real pressure!)
-  const bluffRaiseFreq = style === 'lag' ? 0.16 : style === 'tag' ? 0.08 : 0.02;
+  const bluffRaiseFreq = (style === 'lag' ? 0.16 : style === 'tag' ? 0.08 : 0.02) + drive;
   if (
     legal.canRaise &&
     spr > 1.8 &&
@@ -581,7 +669,7 @@ export function decideBotAction(params: {
   const streetPressure = street === 'river' ? 0.14 : street === 'turn' ? 0.08 : 0;
   const raisePressure = legal.callAmount >= potSize * 0.65 ? 0.06 : 0;
   const callThreshold = Math.max(0.36, callRatio * 1.12 + 0.19 + streetPressure + raisePressure + scareFactor * 0.5);
-  if (effStrength >= callThreshold && legal.canCall) {
+  if (effStrength + drive * 0.7 >= callThreshold && legal.canCall) {
     return { action: 'call' };
   }
 

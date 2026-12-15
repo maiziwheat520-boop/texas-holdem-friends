@@ -2,6 +2,61 @@ import { describe, expect, it, vi } from 'vitest';
 import { RoomManager } from '../RoomManager.js';
 
 describe('RoomManager multiplayer flow', () => {
+  it('broadcasts host squid changes immediately and rejects unauthorized or invalid patches atomically', () => {
+    const broadcast = vi.fn();
+    const mgr = new RoomManager(broadcast);
+    const { room } = mgr.createRoom('h', 'Host');
+    const { member } = mgr.joinRoom('g', room.roomCode, 'Guest');
+    expect(() => mgr.updateSquid('g', { enabled: true })).toThrow('只有房主');
+    for (const patch of [{ bountyBB: 0 }, { bountyBB: 21 }, { bountyBB: NaN },
+      { enabled: 1 }, { variant: 'invalid' }, { firstHandDouble: 'yes' },
+      { revealOnMilestones: 0 }, { extra: true }, {}, null]) {
+      expect(() => mgr.updateSquid('h', patch as Parameters<typeof mgr.updateSquid>[1])).toThrow();
+    }
+    expect(broadcast).not.toHaveBeenCalled();
+    mgr.updateSquid('h', { enabled: true, bountyBB: 20 });
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledWith(room);
+    expect(mgr.buildPlayerView(room, member.playerId).squid).toMatchObject({
+      active: false, config: { enabled: true, variant: 'deepstack', bountyBB: 20 }, pendingConfig: null,
+    });
+  });
+
+  it('queues settings until the next round and preserves the current bounty in the ledger', () => {
+    vi.useFakeTimers();
+    try {
+      const mgr = new RoomManager(vi.fn());
+      const { room, member: host } = mgr.createRoom('h', 'Host');
+      const { member: guest } = mgr.joinRoom('g', room.roomCode, 'Guest');
+      mgr.joinRoom('b', room.roomCode, 'BB');
+      mgr.updateSquid('h', { enabled: true, variant: 'classic' });
+      ['h', 'g', 'b'].forEach((id, i) => mgr.sitDown(id, i));
+      expect(room.table.squid.active).toBe(true);
+      mgr.startHand('h');
+      mgr.updateSquid('h', { variant: 'deepstack' });
+      mgr.updateSquid('h', { bountyBB: 1 });
+      expect(mgr.buildPlayerView(room, guest.playerId).squid).toMatchObject({
+        config: { variant: 'classic', bountyBB: 2 }, pendingConfig: { variant: 'deepstack', bountyBB: 1 },
+      });
+      mgr.applyAction('h', 1, 0, 'fold');
+      mgr.applyAction('g', 1, 1, 'fold');
+      mgr.startHand('h');
+      mgr.applyAction('g', 2, 0, 'fold');
+      mgr.applyAction('b', 2, 1, 'fold');
+      const view = mgr.buildPlayerView(room, host.playerId);
+      expect(view.squid?.lastSettlement?.netByPlayer[guest.playerId]).toBe(-80);
+      expect(view.ledger.find(p => p.playerId === guest.playerId)).toMatchObject({
+        currentStack: 1910, totalBuyIn: 2000, net: -90,
+      });
+      mgr.startHand('h');
+      expect(room.table.squid).toMatchObject({
+        roundNumber: 2, config: { variant: 'deepstack', bountyBB: 1 }, pendingConfig: null, totalSquids: 6,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('supports room creation, password check, seating, token reconnect, and rebuy approval', () => {
     const broadcastSpy = vi.fn();
     const mgr = new RoomManager(broadcastSpy);

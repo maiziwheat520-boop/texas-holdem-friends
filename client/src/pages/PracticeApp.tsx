@@ -15,36 +15,34 @@ import {
 } from 'lucide-react';
 import {
   analyzeSituationForCoach,
+  DEEPSTACK_PROS,
+  DEFAULT_SQUID_CONFIG,
   decideBotAction,
   estimateBotThinkMs,
   evaluateUserDecision,
   getSeatPositionsMap,
   pickBotChatter,
+  squidMultiplier,
+  squidPressure,
   PokerTable,
   POSITION_DESC,
   type ActionFeedback,
   type ActionType,
-  type BotProfile,
+  type DeepStackPro,
   type PublicPlayerView,
   type RoomConfig,
   type TablePosition,
   type TableStateView,
 } from '@texas/shared';
+import { getSeatPositions } from '../lib/seatPositions';
 import { PlayingCard } from '../components/PlayingCard';
 import { PracticeSetupModal, type PracticeSettings } from '../components/PracticeSetupModal';
 import { LedgerModal } from '../components/LedgerModal';
 import { TutorialDrawer } from '../components/TutorialDrawer';
+import { SquidBadge, SquidBanner } from '../components/SquidBanner';
 
-const BOT_ROSTER: BotProfile[] = [
-  { playerId: 'bot1', nickname: '老张 · 紧凶', style: 'tag', tagline: 'TAG' },
-  { playerId: 'bot2', nickname: '阿强 · 疯狗', style: 'lag', tagline: 'LAG' },
-  { playerId: 'bot3', nickname: '小美 · 稳健', style: 'tight', tagline: '稳健' },
-  { playerId: 'bot4', nickname: '大胖 · 开心果', style: 'calling', tagline: '爱跟注' },
-  { playerId: 'bot5', nickname: '凯文 · 鲨鱼', style: 'tag', tagline: 'TAG' },
-  { playerId: 'bot6', nickname: '莉莉 · 激进', style: 'lag', tagline: 'LAG' },
-  { playerId: 'bot7', nickname: '陈哥 · 岩石', style: 'tight', tagline: '紧弱' },
-  { playerId: 'bot8', nickname: '阿杰 · 娱乐', style: 'calling', tagline: '跟注站' },
-];
+const pros = new Map(DEEPSTACK_PROS.map(pro => [pro.playerId, pro]));
+const styleLabels = { tag: '紧凶', lag: '松凶', calling: '爱跟注', tight: '稳健' };
 
 const ACTION_LABEL: Record<ActionType, string> = {
   fold: '弃牌',
@@ -80,6 +78,7 @@ const DEFAULT_SETTINGS: PracticeSettings = {
   startingStack: 2000,
   botSpeedMs: 650,
   showHints: true,
+  squid: DEFAULT_SQUID_CONFIG,
 };
 
 function createPracticeTable(settings: PracticeSettings): PokerTable {
@@ -98,41 +97,12 @@ function createPracticeTable(settings: PracticeSettings): PokerTable {
   table.sitDown('human', '我', 0, settings.startingStack);
 
   for (let i = 1; i < settings.playerCount; i++) {
-    const bot = BOT_ROSTER[i - 1];
+    const bot = DEEPSTACK_PROS[i - 1];
     table.sitDown(bot.playerId, bot.nickname, i, settings.startingStack);
   }
+  table.updateSquidConfig(settings.squid);
   table.startHand();
   return table;
-}
-
-function getSeatPositions(count: number): { top: string; left: string }[] {
-  if (count === 2) {
-    return [
-      { top: '87%', left: '50%' },
-      { top: '13%', left: '50%' },
-    ];
-  }
-  if (count === 6) {
-    return [
-      { top: '87%', left: '50%' },
-      { top: '66%', left: '13%' },
-      { top: '24%', left: '15%' },
-      { top: '10%', left: '50%' },
-      { top: '24%', left: '85%' },
-      { top: '66%', left: '87%' },
-    ];
-  }
-  return [
-    { top: '87%', left: '50%' },
-    { top: '76%', left: '16%' },
-    { top: '48%', left: '9%' },
-    { top: '20%', left: '18%' },
-    { top: '8%', left: '38%' },
-    { top: '8%', left: '62%' },
-    { top: '20%', left: '82%' },
-    { top: '48%', left: '91%' },
-    { top: '76%', left: '84%' },
-  ];
 }
 
 export default function PracticeApp({ onExit }: { onExit?: () => void }) {
@@ -157,8 +127,9 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const [preflopAggressorId, setPreflopAggressorId] = useState<string | null>(null);
   const [chatterMap, setChatterMap] = useState<Record<string, string>>({});
 
-  const triggerChatter = useCallback((playerId: string, style: BotProfile['style'], event: 'allin' | 'big_win' | 'raise') => {
-    const text = pickBotChatter(style, event);
+  const triggerChatter = useCallback((pro: DeepStackPro, event: Parameters<typeof pickBotChatter>[1]) => {
+    const { playerId } = pro;
+    const text = pickBotChatter(pro, event);
     if (!text) return;
     setChatterMap((prev) => ({ ...prev, [playerId]: text }));
     window.setTimeout(() => {
@@ -174,11 +145,24 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const syncView = useCallback(() => {
     const t = tableRef.current!;
     const next = t.getPlayerView('human');
+    if (next.street === 'showdown') {
+      const award = next.squid?.lastHandAward;
+      for (const w of next.lastWinners[0]?.winners ?? []) {
+        const pro = pros.get(w.playerId);
+        if (!pro) continue;
+        if (award?.winnerId === w.playerId &&
+            award.multiplier > squidMultiplier(award.newTotal - award.awarded, next.squid?.config.variant)) {
+          triggerChatter(pro, 'double');
+        } else if (w.amountWon >= next.config.bigBlind * 12) {
+          triggerChatter(pro, 'big_win');
+        }
+      }
+    }
     setView(next);
     if (next.legalActions) {
       setRaiseInput(next.legalActions.minBetOrRaiseTo);
     }
-  }, []);
+  }, [triggerChatter]);
 
   const resetTable = useCallback((nextSettings: PracticeSettings) => {
     setSettings(nextSettings);
@@ -208,6 +192,8 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const coachAnalysis = useMemo(() => {
     if (!settings.showHints) return null;
     return analyzeSituationForCoach({
+      state: view,
+      playerId: view.myPlayerId,
       holeCards: view.myHoleCards,
       communityCards: view.communityCards,
       street: view.street,
@@ -217,17 +203,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       currentBet: view.currentBet,
       bigBlind: view.config.bigBlind,
     });
-  }, [
-    settings.showHints,
-    view.config.bigBlind,
-    view.myHoleCards,
-    view.communityCards,
-    view.street,
-    myPosition,
-    view.legalActions,
-    view.totalPot,
-    view.currentBet,
-  ]);
+  }, [settings.showHints, view, myPosition]);
 
   const handleStartNextHand = useCallback(() => {
     const t = tableRef.current!;
@@ -260,6 +236,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
     setHandDecisions([]);
     setActionFeed([]);
     setPreflopAggressorId(null);
+    setChatterMap({});
     t.startHand();
     syncView();
   }, [blindLevelIdx, settings.bigBlind, settings.playerCount, settings.smallBlind, syncView]);
@@ -307,7 +284,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   };
 
   useEffect(() => {
-    if (view.street === 'waiting' || view.street === 'showdown') return;
+    if (setupOpen || view.street === 'waiting' || view.street === 'showdown') return;
     if (view.currentTurnSeat === null || view.currentTurnSeat === view.mySeat) return;
 
     const actor = view.players.find((p) => p.seat === view.currentTurnSeat);
@@ -330,9 +307,11 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       const internal = table.getPlayerById(actor.playerId);
       if (!internal || table.currentTurnSeat !== internal.seat || !internal.holeCards) return;
 
-      const botMeta = BOT_ROSTER.find((b) => b.playerId === actor.playerId);
-      const style = botMeta?.style ?? 'tag';
+      const botMeta = pros.get(actor.playerId);
+      if (!botMeta) return;
+      const context = { state: view, playerId: actor.playerId };
       const decision = decideBotAction({
+        ...context,
         holeCards: internal.holeCards,
         communityCards: table.communityCards,
         street: table.street,
@@ -341,7 +320,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
         currentBet: table.currentBet,
         stack: internal.stack,
         bigBlind: view.config.bigBlind,
-        style,
+        style: botMeta.style,
         position: positionMap.get(internal.seat),
         isPreflopAggressor: preflopAggressorId === internal.playerId,
       });
@@ -349,21 +328,16 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       if (table.street === 'preflop' && (decision.action === 'raise' || decision.action === 'bet' || decision.action === 'allin')) {
         setPreflopAggressorId(internal.playerId);
       }
-      if (decision.action === 'allin') {
-        triggerChatter(internal.playerId, style, 'allin');
-      } else if (decision.action === 'raise') {
-        triggerChatter(internal.playerId, style, 'raise');
+      const pressure = squidPressure(context);
+      if (decision.action === 'allin' || decision.action === 'raise' || decision.action === 'bet') {
+        if (pressure === 'bubble' || pressure === 'double') triggerChatter(botMeta, pressure);
+        else if (pressure === 'unsafe') triggerChatter(botMeta, 'steal');
+        else triggerChatter(botMeta, decision.action === 'allin' ? 'allin' : 'raise');
+      } else if (decision.action === 'call' && pressure === 'bubble') {
+        triggerChatter(botMeta, 'bubble');
       }
 
       table.applyAction(internal.playerId, decision.action, decision.amount);
-      if (table.street === 'showdown' && table.lastWinners.length > 0) {
-        for (const w of table.lastWinners[0].winners) {
-          if (w.playerId !== 'human' && w.amountWon >= view.config.bigBlind * 12) {
-            const winBot = BOT_ROSTER.find((b) => b.playerId === w.playerId);
-            if (winBot) triggerChatter(w.playerId, winBot.style, 'big_win');
-          }
-        }
-      }
       const botPos = positionMap.get(internal.seat) ?? '';
       const shortName = actor.nickname.split(' ')[0];
       const amtText =
@@ -379,14 +353,8 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
 
     return () => window.clearTimeout(timer);
   }, [
-    view.handId,
-    view.actionSeq,
-    view.street,
-    view.currentTurnSeat,
-    view.mySeat,
-    view.players,
-    view.totalPot,
-    view.config.bigBlind,
+    view,
+    setupOpen,
     settings.botSpeedMs,
     preflopAggressorId,
     positionMap,
@@ -414,6 +382,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (setupOpen || ledgerOpen || tutorialOpen) return;
+      if (e.target instanceof Element && e.target.closest('dialog, aside button')) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const key = e.key.toLowerCase();
 
@@ -441,7 +410,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   });
 
   return (
-    <div className="h-dvh flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="h-dvh flex flex-col bg-slate-950 text-slate-100 overflow-y-auto">
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-2">
@@ -454,14 +423,14 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <span className="font-bold text-emerald-400 tracking-tight text-sm sm:text-base">
+          <span className="hidden sm:inline font-bold text-emerald-400 tracking-tight text-sm sm:text-base">
             德州练习器
           </span>
           <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
             {alivePlayersCount}/{settings.playerCount}人 · Lv.{blindLevelIdx + 1} ({view.config.smallBlind}/{view.config.bigBlind}) · #{view.handId}
           </span>
           {(trainingStats.good > 0 || trainingStats.mistake > 0) && (
-            <span className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-slate-800/80 border border-slate-700">
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-slate-800/80 border border-slate-700">
               <span className="text-emerald-400">+EV {trainingStats.good}</span>
               <span className="text-slate-600">/</span>
               <span className="text-rose-400">失误 {trainingStats.mistake}</span>
@@ -501,6 +470,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
 
           <button
             onClick={() => setSetupOpen(true)}
+            aria-label="牌桌设置"
             className="p-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-750 flex items-center gap-1 text-xs"
           >
             <Settings2 className="w-4 h-4" />
@@ -508,10 +478,11 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
           </button>
         </div>
       </header>
+      <SquidBanner view={view} />
 
       {/* Main Felt Table */}
-      <main className="relative flex-1 flex items-center justify-center px-2 py-2 overflow-hidden">
-        <div className="relative w-full max-w-4xl h-full max-h-[520px] flex items-center justify-center">
+      <main className="relative min-h-[412px] flex-1 flex items-center justify-center px-2 py-2">
+        <div className="table-layout relative w-full max-w-4xl h-full max-h-[600px] flex items-center justify-center">
           <div className="w-[82%] h-[68%] rounded-[999px] bg-gradient-to-b from-emerald-800 to-emerald-950 border-[10px] border-amber-950/90 shadow-[inset_0_0_50px_rgba(0,0,0,0.6),0_15px_40px_rgba(0,0,0,0.7)] flex flex-col items-center justify-center gap-2 px-4">
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/45 border border-amber-500/30 text-amber-300 text-xs sm:text-sm font-semibold">
               <Coins className="w-3.5 h-3.5" />
@@ -519,12 +490,12 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
             </div>
 
             {actionFeed.length > 0 && view.street !== 'showdown' && (
-              <div className="text-[10px] text-emerald-200/80 bg-black/30 px-2.5 py-0.5 rounded-full truncate max-w-full">
+              <div className="table-feed text-[10px] text-emerald-200/80 bg-black/30 px-2.5 py-0.5 rounded-full truncate max-w-full">
                 {actionFeed.join('  →  ')}
               </div>
             )}
 
-            <div className="flex items-center justify-center gap-1.5 sm:gap-2 min-h-[70px]">
+            <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2">
               {Array.from({ length: 5 }).map((_, idx) => {
                 const card = view.communityCards[idx];
                 return card ? (
@@ -539,7 +510,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
             </div>
 
             {view.street === 'showdown' && view.lastWinners.length > 0 && (
-              <div className="mt-1 px-3 py-1 rounded-xl bg-black/65 border border-amber-400/40 text-center max-w-xs">
+              <div className="pot-winners mt-1 px-3 py-1 rounded-xl bg-black/65 border border-amber-400/40 text-center max-w-xs">
                 {view.lastWinners.map((pot, i) => (
                   <div key={i} className="text-xs text-amber-200 leading-snug">
                     {pot.winners.map((w) => (
@@ -562,6 +533,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               <SeatBadge
                 key={player.playerId}
                 player={player}
+                squid={view.squid}
                 pos={pos}
                 positionTag={positionMap.get(seatIdx)}
                 bigBlind={view.config.bigBlind}
@@ -586,7 +558,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       </main>
 
       {/* Objective Context Strip (Pre-decision) & Post-decision Coaching Feedback */}
-      <div className="shrink-0 px-3 pb-1.5 flex flex-col items-center gap-1 max-w-2xl mx-auto w-full">
+      <div className="shrink-0 max-h-[23dvh] overflow-y-auto px-3 pb-1.5 flex flex-col items-center gap-1 max-w-2xl mx-auto w-full">
         {errorMsg && (
           <div className="w-full text-center text-xs px-3 py-1 rounded-lg bg-rose-950/80 border border-rose-700 text-rose-200">
             {errorMsg}
@@ -639,7 +611,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
           </div>
         ) : (
           settings.showHints &&
-          lastFeedback && (
+          lastFeedback && !(isMyTurn && view.squid?.active) && (
             <div
               className={`w-full text-xs px-3 py-2 rounded-xl border flex flex-col gap-1 ${
                 lastFeedback.grade === 'good'
@@ -678,14 +650,18 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
         )}
 
         {isMyTurn && view.myHoleCards && (
-          <div className="w-full text-xs px-3 py-1 rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 flex items-center justify-between">
+          <div className="w-full text-xs px-3 py-1 rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 flex flex-wrap items-center justify-between gap-1">
             <span className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
               <span>你的位置：{POSITION_DESC[myPosition]}</span>
             </span>
-            <span className="text-[11px] text-slate-400">
-              {settings.showHints ? '做出选择后将自动评分' : '教练评分已关闭'}
-            </span>
+            {view.squid?.active && coachAnalysis ? (
+              <span className="text-emerald-200">{coachAnalysis.recommendation}</span>
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                {settings.showHints ? '做出选择后将自动评分' : '教练评分已关闭'}
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -760,7 +736,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                     step={view.config.smallBlind}
                     value={raiseInput}
                     onChange={(e) => setRaiseInput(Number(e.target.value))}
-                    className="flex-1 accent-emerald-500"
+                    className="min-w-0 flex-1 accent-emerald-500"
                   />
                   <span className="w-14 text-right text-xs font-bold text-amber-300">
                     {raiseInput}
@@ -827,12 +803,13 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
         </div>
       </footer>
 
-      <PracticeSetupModal
-        open={setupOpen}
-        current={settings}
-        onClose={() => setSetupOpen(false)}
-        onApply={resetTable}
-      />
+      {setupOpen && (
+        <PracticeSetupModal
+          current={settings}
+          onClose={() => setSetupOpen(false)}
+          onApply={resetTable}
+        />
+      )}
 
       <LedgerModal
         open={ledgerOpen}
@@ -851,6 +828,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
 
 interface SeatBadgeProps {
   player: PublicPlayerView;
+  squid: TableStateView['squid'];
   pos: { top: string; left: string };
   positionTag?: TablePosition;
   bigBlind: number;
@@ -866,6 +844,7 @@ interface SeatBadgeProps {
 
 function SeatBadge({
   player,
+  squid,
   pos,
   positionTag,
   bigBlind,
@@ -880,19 +859,21 @@ function SeatBadge({
 }: SeatBadgeProps) {
   const isFolded = player.status === 'folded';
   const cardsToShow = player.revealedCards;
+  const pro = pros.get(player.playerId);
 
   return (
     <div
-      style={{ top: pos.top, left: pos.left }}
-      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 z-10"
+      style={pos}
+      data-anchor={pos.top}
+      className={`table-seat absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 ${chatter ? 'z-20' : 'z-10'}`}
     >
       {chatter && (
-        <div className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold shadow-md whitespace-nowrap animate-bounce">
+        <div className="absolute top-full mt-0.5 w-max max-w-full px-1.5 py-1 rounded-lg bg-amber-300 text-center text-slate-950 text-[11px] font-bold shadow-lg">
           {chatter}
         </div>
       )}
       {player.hasCards && !isFolded && (
-        <div className={`flex ${isHuman ? 'gap-1' : '-space-x-2'}`}>
+        <div className={`seat-cards flex ${cardsToShow ? 'face-up' : 'face-down'} ${isHuman ? 'gap-1' : '-space-x-2'}`}>
           {cardsToShow ? (
             <>
               <PlayingCard card={cardsToShow[0]} size={isHuman ? 'md' : 'xs'} highlight={isWinner} />
@@ -908,9 +889,9 @@ function SeatBadge({
       )}
 
       <div
-        className={`relative min-w-[96px] sm:min-w-[116px] px-2.5 py-1 rounded-xl border text-center shadow-lg transition ${
+        className={`relative w-full px-1 py-1 rounded-xl border text-center shadow-lg transition ${
           isFolded
-            ? 'bg-slate-900/60 border-slate-800 opacity-55'
+            ? 'bg-slate-900/70 border-slate-800'
             : isWinner
             ? 'bg-amber-950/90 border-amber-400 ring-2 ring-amber-400/50'
             : isTurn
@@ -918,13 +899,13 @@ function SeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
-        <div className="text-[11px] font-semibold text-slate-200 truncate max-w-[104px] mx-auto">
-          {positionTag && (
-            <span className="mr-1 text-[9px] px-1 py-0.2 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-              {positionTag}
-            </span>
-          )}
-          {player.nickname}
+        <div className={`flex items-center justify-center gap-1 text-[11px] font-semibold leading-tight ${isFolded ? 'text-slate-400' : 'text-slate-100'}`}>
+          {pro && <span style={{ backgroundColor: pro.themeColor }} className="rounded px-1 text-[10px] font-black leading-4 text-white">{pro.badge}</span>}
+          <span className="truncate">{player.nickname}</span>
+        </div>
+        <div className="text-[10px] leading-3 text-slate-300" title={pro?.tagline}>
+          <span className="text-emerald-300">{positionTag}</span>
+          {pro && <span> {styleLabels[pro.style]}<span className="hidden lg:inline"> · {pro.title}</span></span>}
         </div>
         <div className="text-xs font-bold text-amber-300">
           {player.stack > 0 ? (
@@ -941,7 +922,8 @@ function SeatBadge({
           )}
         </div>
 
-        <div className="absolute -top-2 -right-2 flex gap-0.5">
+        <SquidBadge squid={squid} playerId={player.playerId} />
+        <div className="absolute -top-2 -right-1 flex gap-0.5">
           {isDealer && (
             <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center shadow">
               D
@@ -960,7 +942,7 @@ function SeatBadge({
         </div>
       </div>
 
-      {(player.betThisStreet > 0 || player.lastAction) && (
+      {(!cardsToShow || isHuman) && (player.betThisStreet > 0 || player.lastAction) && (
         <div className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[10px] font-medium text-slate-200 whitespace-nowrap">
           {player.lastAction ? ACTION_LABEL[player.lastAction] : ''}
           {player.betThisStreet > 0 ? ` ${player.betThisStreet}` : ''}

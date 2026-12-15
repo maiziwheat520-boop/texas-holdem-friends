@@ -8,12 +8,17 @@ import type {
   PublicPlayerView,
   Rank,
   RoomConfig,
+  SquidConfig,
+  SquidRoundState,
   Street,
   Suit,
   TableStateView,
   WinnerInfo,
 } from '../types.js';
 import { calculatePots, distributePots, type ShowdownPlayer } from './pot.js';
+import {
+  createSquidRound, DEFAULT_SQUID_CONFIG, mergeSquidConfig, prepareSquidHand, resolveSquidHand,
+} from './squid.js';
 
 const SUITS: Suit[] = ['s', 'h', 'd', 'c'];
 const RANKS: Rank[] = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A'];
@@ -65,6 +70,7 @@ export class PokerTable {
   readonly roomCode: string;
   hostPlayerId: string;
   config: RoomConfig;
+  squid: SquidRoundState;
   isPaused = false;
 
   handId = 0;
@@ -96,6 +102,7 @@ export class PokerTable {
     this.roomCode = roomCode;
     this.hostPlayerId = hostPlayerId;
     this.config = { ...config };
+    this.squid = createSquidRound(DEFAULT_SQUID_CONFIG, [], config.bigBlind);
     this.minRaise = config.bigBlind;
     this.seats = Array.from({ length: config.maxPlayers }, () => null);
     this.deckProvider = deckProvider;
@@ -107,6 +114,26 @@ export class PokerTable {
 
   getPlayerById(playerId: string): InternalPlayer | null {
     return this.seats.find((p) => p?.playerId === playerId) ?? null;
+  }
+
+  private eligiblePlayers(): InternalPlayer[] {
+    return this.getSeatedPlayers().filter(p => p.stack > 0 && p.status !== 'away');
+  }
+
+  private refreshWaitingSquid(config?: SquidConfig): void {
+    const round = this.squid;
+    const waiting = this.street === 'waiting' || (this.street === 'showdown' && round.isFirstHand);
+    if (waiting && !round.pendingConfig) {
+      this.squid = createSquidRound(config ?? round.config, this.eligiblePlayers(), this.config.bigBlind,
+        round.roundNumber, round.lastSettlement);
+    } else if (config) {
+      round.pendingConfig = config;
+    }
+  }
+
+  updateSquidConfig(patch: Partial<SquidConfig>): void {
+    const round = this.squid;
+    this.refreshWaitingSquid(mergeSquidConfig(round.pendingConfig ?? round.config, patch));
   }
 
   sitDown(playerId: string, nickname: string, seat: number, buyIn: number): void {
@@ -144,6 +171,7 @@ export class PokerTable {
       holeCards: null,
       revealedCards: null,
     };
+    this.refreshWaitingSquid();
   }
 
   standUp(playerId: string): void {
@@ -167,6 +195,7 @@ export class PokerTable {
       hist.cashedOut += player.stack;
     }
     this.seats[player.seat] = null;
+    this.refreshWaitingSquid();
   }
 
   addRebuy(playerId: string, amount: number): void {
@@ -185,8 +214,7 @@ export class PokerTable {
   canStartHand(): boolean {
     if (this.isPaused) return false;
     if (this.street !== 'waiting' && this.street !== 'showdown') return false;
-    const eligible = this.getSeatedPlayers().filter((p) => p.stack > 0 && p.status !== 'away');
-    return eligible.length >= 2;
+    return this.eligiblePlayers().length >= 2;
   }
 
   startHand(): void {
@@ -194,11 +222,12 @@ export class PokerTable {
       throw new Error('当前牌局尚未结束');
     }
 
-    const eligible = this.getSeatedPlayers().filter((p) => p.stack > 0 && p.status !== 'away');
+    const eligible = this.eligiblePlayers();
     if (eligible.length < 2) {
       throw new Error('至少需要 2 名有筹码的玩家才能发牌');
     }
 
+    this.squid = prepareSquidHand(this.squid, eligible, this.config.bigBlind);
     this.handId += 1;
     this.actionSeq = 0;
     this.street = 'preflop';
@@ -441,6 +470,7 @@ export class PokerTable {
       roomCode: this.roomCode,
       hostPlayerId: this.hostPlayerId,
       config: { ...this.config },
+      squid: structuredClone(this.squid),
       handId: this.handId,
       actionSeq: this.actionSeq,
       street: this.street,
@@ -633,6 +663,16 @@ export class PokerTable {
     }
 
     this.lastWinners = winnerInfos;
+    resolveSquidHand(this.squid, winnerInfos, this.getSeatedPlayers());
+    const award = this.squid.lastHandAward;
+    if (award?.forcedReveal && award.winnerId) {
+      const winner = this.getPlayerById(award.winnerId);
+      if (winner?.holeCards) {
+        winner.revealedCards = winner.holeCards;
+        const mainWinner = winnerInfos[0].winners[0];
+        mainWinner.revealedCards = winner.holeCards;
+      }
+    }
   }
 
   private getActiveHandPlayers(): InternalPlayer[] {
