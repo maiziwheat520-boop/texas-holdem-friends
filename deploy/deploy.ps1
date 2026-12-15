@@ -1,6 +1,6 @@
 ﻿param(
   [Parameter(Mandatory = $true)]
-  [string]$Server, # 例如 root@8.163.29.128
+  [string]$Server, # 例如 root@your-server-ip
   [string]$Port = "22",
   [string]$RemoteDir = "/opt/texas-holdem-friends",
   [string]$TablePassword = "666"
