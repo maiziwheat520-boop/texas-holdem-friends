@@ -4,3 +4,4 @@ dist/
 *.tar.gz
 *.tsbuildinfo
 .DS_Store
+server/data/
