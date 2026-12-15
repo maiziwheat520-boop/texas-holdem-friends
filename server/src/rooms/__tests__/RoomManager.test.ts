@@ -120,18 +120,24 @@ describe('RoomManager multiplayer flow', () => {
     expect(() => mgr.applyAction('s1', 1, 0, 'call')).toThrow('牌局状态已更新');
   });
 
-  it('supports single fixed table with password 666 and token reconnect', () => {
-    const mgr = new RoomManager(() => {});
-    expect(() => mgr.enterFixedTable('s1', '老张', '123')).toThrow('密码错误');
+  it('supports 5 tables where password equals table number (1-5) and token reconnect', () => {
+    const mgr = new RoomManager(() => {}, null);
+    expect(() => mgr.enterFixedTable('s1', '老张', '666')).toThrow('有效桌号密码');
+    expect(() => mgr.enterFixedTable('s1', '老张', '6')).toThrow('有效桌号密码');
 
-    const { room: r1, member: m1 } = mgr.enterFixedTable('s1', '老张', '666');
-    const { room: r2, member: m2 } = mgr.enterFixedTable('s2', '阿强', '666');
+    const { room: r1, member: m1 } = mgr.enterFixedTable('s1', '老张', '1');
+    const { room: r2, member: m2 } = mgr.enterFixedTable('s2', '阿强', '1');
+    const { room: r3 } = mgr.enterFixedTable('s3', '小美', '3');
     expect(r1).toBe(r2);
+    expect(r1).not.toBe(r3);
+    expect(r1.roomCode).toBe('1');
+    expect(r3.roomCode).toBe('3');
     expect(r1.table.hostPlayerId).toBe(m1.playerId);
 
     // Reconnect via token without typing password again
     mgr.handleDisconnect('s2');
-    const { member: m2Back } = mgr.enterFixedTable('s2_new', '阿强', '', m2.playerToken);
+    const { room: r2Back, member: m2Back } = mgr.enterFixedTable('s2_new', '阿强', '', m2.playerToken);
+    expect(r2Back).toBe(r1);
     expect(m2Back.playerId).toBe(m2.playerId);
   });
 
@@ -141,7 +147,7 @@ describe('RoomManager multiplayer flow', () => {
 
     try {
       const mgr1 = new RoomManager(() => {}, historyFile);
-      const { room } = mgr1.enterFixedTable('s1', '房主', '666');
+      const { room } = mgr1.enterFixedTable('s1', '房主', '2');
       mgr1.sitDown('s1', 0, 2000);
       mgr1.addBot('s1');
 
@@ -160,7 +166,7 @@ describe('RoomManager multiplayer flow', () => {
       expect(room.table.getSeatedPlayers().some((p) => p.playerId === botPlayer!.playerId)).toBe(false);
 
       const mgr2 = new RoomManager(() => {}, historyFile);
-      const { room: r2, member: m2 } = mgr2.enterFixedTable('s2', '房主', '666');
+      const { room: r2, member: m2 } = mgr2.enterFixedTable('s2', '房主', '2');
       const view2 = mgr2.buildPlayerView(r2, m2.playerId);
       expect(view2.history?.recentHands).toHaveLength(1);
       expect(view2.history?.players.length).toBe(2);

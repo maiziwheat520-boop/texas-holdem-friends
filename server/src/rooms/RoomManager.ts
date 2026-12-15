@@ -68,24 +68,41 @@ export class RoomManager {
     nickname: string,
     password: string,
     playerToken?: string,
-    fixedCode = 'MAIN',
-    expectedPassword = process.env.TABLE_PASSWORD || '666'
+    maxTables = Number(process.env.MAX_TABLES || 5)
   ): { room: RoomSession; member: RoomMember } {
-    if (password.trim() !== expectedPassword && !playerToken) {
-      throw new Error('密码错误');
+    const trimmedPwd = password.trim();
+
+    // If reconnecting via playerToken, locate the existing table that owns this token
+    if (playerToken) {
+      for (const existingRoom of this.rooms.values()) {
+        if (existingRoom.tokenToPlayerId.has(playerToken)) {
+          const res = this.joinRoom(socketId, existingRoom.roomCode, nickname, existingRoom.password, playerToken);
+          const currentHost = existingRoom.members.get(existingRoom.table.hostPlayerId);
+          if (!currentHost || (!currentHost.socketId && !existingRoom.table.getPlayerById(existingRoom.table.hostPlayerId))) {
+            existingRoom.table.hostPlayerId = res.member.playerId;
+          }
+          return res;
+        }
+      }
+      if (!trimmedPwd) {
+        throw new Error('会话已过期，请重新输入桌号（1～5）');
+      }
     }
 
-    let room = this.rooms.get(fixedCode);
+    const tableNum = Number(trimmedPwd);
+    if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > maxTables || trimmedPwd !== String(tableNum)) {
+      throw new Error(`请输入有效桌号密码（1～${maxTables}）`);
+    }
+
+    const tableCode = String(tableNum);
+    let room = this.rooms.get(tableCode);
     if (!room) {
-      if (password.trim() !== expectedPassword) {
-        throw new Error('密码错误');
-      }
       const cleanName = nickname.trim().slice(0, 16);
       if (!cleanName) throw new Error('请输入昵称');
 
       const playerId = this.generateId('p');
       const newToken = randomBytes(16).toString('hex');
-      const table = new PokerTable(fixedCode, playerId, { ...DEFAULT_ROOM_CONFIG });
+      const table = new PokerTable(tableCode, playerId, { ...DEFAULT_ROOM_CONFIG });
       const member: RoomMember = {
         playerId,
         nickname: cleanName,
@@ -93,8 +110,8 @@ export class RoomManager {
         socketId,
       };
       room = {
-        roomCode: fixedCode,
-        password: expectedPassword,
+        roomCode: tableCode,
+        password: tableCode,
         table,
         members: new Map([[playerId, member]]),
         bots: new Map(),
@@ -107,18 +124,12 @@ export class RoomManager {
         turnTimer: null,
         autoStartTimer: null,
       };
-      this.rooms.set(fixedCode, room);
-      this.socketToRoom.set(socketId, fixedCode);
+      this.rooms.set(tableCode, room);
+      this.socketToRoom.set(socketId, tableCode);
       return { room, member };
     }
 
-    // Validate password unless reconnecting with a known valid token
-    const hasValidToken = Boolean(playerToken && room.tokenToPlayerId.has(playerToken));
-    if (!hasValidToken && password.trim() !== expectedPassword) {
-      throw new Error('密码错误');
-    }
-
-    const res = this.joinRoom(socketId, fixedCode, nickname, expectedPassword, playerToken);
+    const res = this.joinRoom(socketId, tableCode, nickname, tableCode, playerToken);
     // If current host is disconnected and not seated, transfer host to active joiner
     const currentHost = room.members.get(room.table.hostPlayerId);
     if (!currentHost || (!currentHost.socketId && !room.table.getPlayerById(room.table.hostPlayerId))) {

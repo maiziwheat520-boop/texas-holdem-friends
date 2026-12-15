@@ -86,7 +86,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
     };
 
     const onKicked = (reason: string) => {
-      clearSavedTableToken();
+      clearSavedTableToken(session.roomCode);
       alert(reason || '你已被移出牌桌');
       onLeave();
     };
@@ -94,10 +94,10 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
     const onConnect = () => {
       socket.emit(
         'enter_table',
-        { nickname: session.nickname, password: '', playerToken: session.playerToken },
+        { nickname: session.nickname, password: session.roomCode, playerToken: session.playerToken },
         (res) => {
           if (!res.ok) {
-            clearSavedTableToken();
+            clearSavedTableToken(session.roomCode);
             onLeave();
           }
         }
@@ -179,7 +179,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
   };
 
   const handleExit = () => {
-    clearSavedTableToken();
+    clearSavedTableToken(session.roomCode);
     getSocket().disconnect();
     getSocket().connect();
     onLeave();
@@ -217,7 +217,9 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-2">
-          <span className="font-bold text-emerald-400 text-base sm:text-lg">朋友德州局</span>
+          <span className="font-bold text-emerald-400 text-base sm:text-lg">
+            朋友德州 · {view.roomCode}号桌
+          </span>
           <span className="text-xs sm:text-sm px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
             {view.config.smallBlind}/{view.config.bigBlind} · #{view.handId}
           </span>
