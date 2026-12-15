@@ -162,11 +162,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
   const handleRequestRebuy = () => {
     getSocket().emit('request_rebuy', { amount: rebuyAmount }, (res) => {
-      if (!res.ok) showError(res.error || '申请失败');
-      else {
-        setRebuyOpen(false);
-        if (!isHost) showError('已向房主发送补码申请');
-      }
+      if (!res.ok) showError(res.error || '补码失败');
+      else setRebuyOpen(false);
     });
   };
 
@@ -590,7 +587,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="w-full max-w-xs rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-white">{isHost ? '补充筹码' : '向房主申请补码'}</span>
+              <span className="font-bold text-white">自助补码</span>
               <button onClick={() => setRebuyOpen(false)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
@@ -609,7 +606,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               onClick={handleRequestRebuy}
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
             >
-              {isHost ? '立即补码' : '提交补码申请'}
+              确认补码
             </button>
           </div>
         </div>

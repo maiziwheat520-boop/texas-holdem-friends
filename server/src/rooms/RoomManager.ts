@@ -443,17 +443,20 @@ export class RoomManager {
     const { room, playerId } = ctx;
     const seated = room.table.getPlayerById(playerId);
     if (!seated) throw new Error('请先入座');
-    if (!Number.isInteger(amount) || amount <= 0) throw new Error('补码金额无效');
-
-    if (room.table.hostPlayerId === playerId) {
-      room.table.addRebuy(playerId, amount);
-    } else {
-      room.pendingRebuys.set(playerId, {
-        playerId,
-        nickname: seated.nickname,
-        amount,
-      });
+    if (!Number.isInteger(amount) || amount <= 0 || amount > room.table.config.maxBuyIn) {
+      throw new Error(`补码金额须在 1 到 ${room.table.config.maxBuyIn} 之间`);
     }
+
+    const inActiveHand =
+      room.table.street !== 'waiting' &&
+      room.table.street !== 'showdown' &&
+      (seated.status === 'playing' || seated.status === 'allin');
+    if (inActiveHand) {
+      throw new Error('当前手牌尚未结束，请在摊牌/弃牌后再补码');
+    }
+
+    room.table.addRebuy(playerId, amount);
+    this.scheduleAutoStartIfReady(room);
     this.onStateChanged(room);
     return room;
   }

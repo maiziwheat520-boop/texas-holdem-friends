@@ -98,11 +98,9 @@ describe('RoomManager multiplayer flow', () => {
     const reconnectedView = mgr.buildPlayerView(room, p2.playerId);
     expect(reconnectedView.myHoleCards).toEqual(p2View.myHoleCards);
 
-    // Rebuy approval flow
+    // Self-service rebuy works immediately when player folds or between hands
+    mgr.applyAction('sock1', room.table.handId, room.table.actionSeq, 'fold');
     mgr.requestRebuy('sock2_new', 1000);
-    expect(mgr.buildPlayerView(room, host.playerId).pendingRebuys).toHaveLength(1);
-    mgr.approveRebuy('sock1', p2.playerId, true);
-    expect(mgr.buildPlayerView(room, host.playerId).pendingRebuys).toHaveLength(0);
     expect(room.table.getPlayerById(p2.playerId)!.stack).toBeGreaterThan(2000);
   });
 
