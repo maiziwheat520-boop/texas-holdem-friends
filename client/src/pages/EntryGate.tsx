@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { GraduationCap, Hash, Spade, User } from 'lucide-react';
+import { GraduationCap, Lock, Spade, User } from 'lucide-react';
 import { getSocket } from '../lib/socket';
 
 export interface TableSession {
@@ -30,7 +30,7 @@ export function clearSavedTableToken(tableCode?: string) {
 
 export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
   const [nickname, setNickname] = useState(() => localStorage.getItem(NICK_KEY) || '');
-  const [tablePassword, setTablePassword] = useState(() => localStorage.getItem(LAST_TABLE_KEY) || '1');
+  const [tablePassword, setTablePassword] = useState(() => localStorage.getItem(LAST_TABLE_KEY) || '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,13 +67,13 @@ export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
   const handleEnter = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanNick = nickname.trim();
-    const cleanTable = tablePassword.trim();
+    const cleanPwd = tablePassword.trim();
     if (!cleanNick) {
       setError('请输入你的昵称');
       return;
     }
-    if (!cleanTable) {
-      setError('请输入或选择桌号（1～5）');
+    if (!cleanPwd) {
+      setError('请输入进桌密码（如 666）');
       return;
     }
 
@@ -81,15 +81,15 @@ export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
     setError(null);
     setLoading(true);
 
-    const savedToken = localStorage.getItem(tokenKeyForTable(cleanTable)) || undefined;
+    const savedToken = localStorage.getItem(tokenKeyForTable(cleanPwd)) || undefined;
     const socket = getSocket();
     socket.emit(
       'enter_table',
-      { nickname: cleanNick, password: cleanTable, playerToken: savedToken },
+      { nickname: cleanNick, password: cleanPwd, playerToken: savedToken },
       (res) => {
         setLoading(false);
         if (!res.ok) {
-          if (savedToken) localStorage.removeItem(tokenKeyForTable(cleanTable));
+          if (savedToken) localStorage.removeItem(tokenKeyForTable(cleanPwd));
           setError(res.error);
           return;
         }
@@ -113,7 +113,7 @@ export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
             <Spade className="w-6 h-6" />
           </div>
           <h1 className="text-2xl font-black tracking-tight text-white">朋友德州局</h1>
-          <p className="text-xs text-slate-400">开放 1～5 号桌 · 桌号即进桌密码</p>
+          <p className="text-xs text-slate-400">输入相同密码即进入同一张桌子（最多同时 5 桌）</p>
         </div>
 
         <form
@@ -137,32 +137,16 @@ export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
 
           <div>
             <label className="block text-xs text-slate-400 mb-1.5 flex items-center gap-1">
-              <Hash className="w-3.5 h-3.5" />
-              <span>选择桌号 / 密码（1～5）</span>
+              <Lock className="w-3.5 h-3.5" />
+              <span>进桌密码（即桌号）</span>
             </label>
-            <div className="grid grid-cols-5 gap-1.5 mb-2">
-              {['1', '2', '3', '4', '5'].map((num) => (
-                <button
-                  type="button"
-                  key={num}
-                  onClick={() => setTablePassword(num)}
-                  className={`py-2 rounded-xl text-sm font-bold border transition ${
-                    tablePassword === num
-                      ? 'bg-emerald-600 border-emerald-400 text-white'
-                      : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
-                  }`}
-                >
-                  {num}桌
-                </button>
-              ))}
-            </div>
             <input
               type="text"
-              maxLength={4}
-              placeholder="输入桌号密码 1～5"
+              maxLength={16}
+              placeholder="例如输入 666 进入 666 桌"
               value={tablePassword}
               onChange={(e) => setTablePassword(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
             />
           </div>
 
@@ -177,7 +161,7 @@ export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
             disabled={loading}
             className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm shadow-lg transition"
           >
-            {loading ? '正在进入牌桌…' : `进入 ${tablePassword || '?'} 号桌`}
+            {loading ? '正在进入牌桌…' : '进入牌桌'}
           </button>
         </form>
 

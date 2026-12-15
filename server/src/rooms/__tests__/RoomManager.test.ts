@@ -120,24 +120,29 @@ describe('RoomManager multiplayer flow', () => {
     expect(() => mgr.applyAction('s1', 1, 0, 'call')).toThrow('牌局状态已更新');
   });
 
-  it('supports 5 tables where password equals table number (1-5) and token reconnect', () => {
+  it('uses password directly as table id (e.g. 666) with up to 5 concurrent tables', () => {
     const mgr = new RoomManager(() => {}, null);
-    expect(() => mgr.enterFixedTable('s1', '老张', '666')).toThrow('有效桌号密码');
-    expect(() => mgr.enterFixedTable('s1', '老张', '6')).toThrow('有效桌号密码');
+    expect(() => mgr.enterFixedTable('s0', '老张', '')).toThrow('进桌密码');
 
-    const { room: r1, member: m1 } = mgr.enterFixedTable('s1', '老张', '1');
-    const { room: r2, member: m2 } = mgr.enterFixedTable('s2', '阿强', '1');
-    const { room: r3 } = mgr.enterFixedTable('s3', '小美', '3');
-    expect(r1).toBe(r2);
-    expect(r1).not.toBe(r3);
-    expect(r1.roomCode).toBe('1');
-    expect(r3.roomCode).toBe('3');
-    expect(r1.table.hostPlayerId).toBe(m1.playerId);
+    const { room: r666, member: m1 } = mgr.enterFixedTable('s1', '老张', '666');
+    const { room: r666b, member: m2 } = mgr.enterFixedTable('s2', '阿强', '666');
+    expect(r666).toBe(r666b);
+    expect(r666.roomCode).toBe('666');
+    expect(r666.table.hostPlayerId).toBe(m1.playerId);
+
+    // Create 4 more distinct tables (total 5)
+    mgr.enterFixedTable('s3', 'P3', '888');
+    mgr.enterFixedTable('s4', 'P4', '999');
+    mgr.enterFixedTable('s5', 'P5', '111');
+    mgr.enterFixedTable('s6', 'P6', '222');
+
+    // 6th table rejected when 5 tables are active
+    expect(() => mgr.enterFixedTable('s7', 'P7', '333')).toThrow('最多同时开放 5 张桌子');
 
     // Reconnect via token without typing password again
     mgr.handleDisconnect('s2');
     const { room: r2Back, member: m2Back } = mgr.enterFixedTable('s2_new', '阿强', '', m2.playerToken);
-    expect(r2Back).toBe(r1);
+    expect(r2Back).toBe(r666);
     expect(m2Back.playerId).toBe(m2.playerId);
   });
 

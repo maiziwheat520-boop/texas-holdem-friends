@@ -70,7 +70,7 @@ export class RoomManager {
     playerToken?: string,
     maxTables = Number(process.env.MAX_TABLES || 5)
   ): { room: RoomSession; member: RoomMember } {
-    const trimmedPwd = password.trim();
+    const tableCode = password.trim().slice(0, 16);
 
     // If reconnecting via playerToken, locate the existing table that owns this token
     if (playerToken) {
@@ -84,19 +84,32 @@ export class RoomManager {
           return res;
         }
       }
-      if (!trimmedPwd) {
-        throw new Error('会话已过期，请重新输入桌号（1～5）');
+      if (!tableCode) {
+        throw new Error('会话已过期，请重新输入进桌密码（如 666）');
       }
     }
 
-    const tableNum = Number(trimmedPwd);
-    if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > maxTables || trimmedPwd !== String(tableNum)) {
-      throw new Error(`请输入有效桌号密码（1～${maxTables}）`);
+    if (!tableCode) {
+      throw new Error('请输入进桌密码（即桌号，如 666）');
     }
 
-    const tableCode = String(tableNum);
     let room = this.rooms.get(tableCode);
     if (!room) {
+      // Reclaim completely idle empty tables (no seated players & no connected members) before enforcing cap
+      for (const [code, r] of this.rooms.entries()) {
+        const hasSeated = r.table.getSeatedPlayers().length > 0;
+        const hasOnline = Array.from(r.members.values()).some((m) => m.socketId !== null);
+        if (!hasSeated && !hasOnline) {
+          this.clearTurnTimer(r);
+          this.clearAutoStartTimer(r);
+          this.rooms.delete(code);
+        }
+      }
+
+      if (this.rooms.size >= maxTables) {
+        throw new Error(`当前最多同时开放 ${maxTables} 张桌子`);
+      }
+
       const cleanName = nickname.trim().slice(0, 16);
       if (!cleanName) throw new Error('请输入昵称');
 
