@@ -1,11 +1,17 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import type {
-  ActionType,
-  RoomConfig,
-  SquidConfig,
-  TableStateView,
+import {
+  DEEPSTACK_PROS,
+  decideBotAction,
+  estimateBotThinkMs,
+  getSeatPositionsMap,
+  type ActionType,
+  type DeepStackPro,
+  type RoomConfig,
+  type SquidConfig,
+  type TableStateView,
 } from '@texas/shared';
 import { PokerTable } from '../engine/table.js';
+import { HistoryStore } from './HistoryStore.js';
 
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   smallBlind: 10,
@@ -30,9 +36,13 @@ export interface RoomSession {
   password?: string;
   table: PokerTable;
   members: Map<string, RoomMember>;
+  bots: Map<string, DeepStackPro>;
   tokenToPlayerId: Map<string, string>;
   socketToPlayerId: Map<string, string>;
   pendingRebuys: Map<string, { playerId: string; nickname: string; amount: number }>;
+  handStartStacks: Map<string, number>;
+  preflopAggressorId: string | null;
+  lastRecordedHandId: number;
   turnTimer: NodeJS.Timeout | null;
   autoStartTimer: NodeJS.Timeout | null;
 }
@@ -43,9 +53,14 @@ export class RoomManager {
   private rooms = new Map<string, RoomSession>();
   private socketToRoom = new Map<string, string>();
   private onStateChanged: (room: RoomSession) => void;
+  private historyStore: HistoryStore;
 
-  constructor(onStateChanged: (room: RoomSession) => void) {
+  constructor(
+    onStateChanged: (room: RoomSession) => void,
+    historyFilePath?: string | null
+  ) {
     this.onStateChanged = onStateChanged;
+    this.historyStore = new HistoryStore(historyFilePath);
   }
 
   enterFixedTable(
@@ -82,9 +97,13 @@ export class RoomManager {
         password: expectedPassword,
         table,
         members: new Map([[playerId, member]]),
+        bots: new Map(),
         tokenToPlayerId: new Map([[newToken, playerId]]),
         socketToPlayerId: new Map([[socketId, playerId]]),
         pendingRebuys: new Map(),
+        handStartStacks: new Map(),
+        preflopAggressorId: null,
+        lastRecordedHandId: 0,
         turnTimer: null,
         autoStartTimer: null,
       };
@@ -145,9 +164,13 @@ export class RoomManager {
       password: password?.trim() || undefined,
       table,
       members: new Map([[playerId, member]]),
+      bots: new Map(),
       tokenToPlayerId: new Map([[playerToken, playerId]]),
       socketToPlayerId: new Map([[socketId, playerId]]),
       pendingRebuys: new Map(),
+      handStartStacks: new Map(),
+      preflopAggressorId: null,
+      lastRecordedHandId: 0,
       turnTimer: null,
       autoStartTimer: null,
     };
@@ -285,7 +308,7 @@ export class RoomManager {
       throw new Error('只有房主可以手动开始发牌');
     }
     this.clearAutoStartTimer(room);
-    room.table.startHand();
+    this.beginHand(room);
     this.syncTimers(room);
     this.onStateChanged(room);
     return room;
@@ -305,8 +328,73 @@ export class RoomManager {
       throw new Error('牌局状态已更新，请勿重复操作');
     }
 
+    if (room.table.street === 'preflop' && (action === 'raise' || action === 'bet' || action === 'allin')) {
+      room.preflopAggressorId = playerId;
+    }
     room.table.applyAction(playerId, action, amount);
+    this.recordHandIfCompleted(room);
     this.syncTimers(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  addBot(socketId: string): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以添加电脑');
+    }
+
+    const seatedSeats = new Set(room.table.getSeatedPlayers().map((p) => p.seat));
+    let emptySeat: number | null = null;
+    for (let s = 0; s < room.table.config.maxPlayers; s++) {
+      if (!seatedSeats.has(s)) {
+        emptySeat = s;
+        break;
+      }
+    }
+    if (emptySeat === null) {
+      throw new Error('牌桌已满，没有空座位');
+    }
+
+    const availablePro = DEEPSTACK_PROS.find((pro) => !room.bots.has(`bot_${pro.playerId}`));
+    if (!availablePro) {
+      throw new Error('已达到电脑人数上限');
+    }
+
+    const botId = `bot_${availablePro.playerId}`;
+    room.bots.set(botId, availablePro);
+    room.table.sitDown(botId, availablePro.nickname, emptySeat, room.table.config.defaultBuyIn);
+    this.scheduleAutoStartIfReady(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  removeBot(socketId: string, botPlayerId: string): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以移除电脑');
+    }
+    if (!room.bots.has(botPlayerId)) {
+      throw new Error('该玩家不是电脑');
+    }
+
+    room.table.standUp(botPlayerId);
+    room.bots.delete(botPlayerId);
+    this.recordHandIfCompleted(room);
+    this.syncTimers(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  clearHistory(socketId: string): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以清空历史战绩');
+    }
+    this.historyStore.clear();
     this.onStateChanged(room);
     return room;
   }
@@ -420,7 +508,68 @@ export class RoomManager {
   buildPlayerView(room: RoomSession, playerId: string): TableStateView {
     const view = room.table.getPlayerView(playerId);
     view.pendingRebuys = Array.from(room.pendingRebuys.values());
+    view.players = view.players.map((p) => ({
+      ...p,
+      isBot: room.bots.has(p.playerId),
+    }));
+    view.history = this.historyStore.getView();
     return view;
+  }
+
+  private beginHand(room: RoomSession): void {
+    // Auto-rebuy busted bots when starting a new hand if they stayed seated
+    for (const p of room.table.getSeatedPlayers()) {
+      if (room.bots.has(p.playerId) && p.stack <= 0) {
+        room.table.addRebuy(p.playerId, room.table.config.defaultBuyIn);
+      }
+    }
+
+    room.handStartStacks.clear();
+    for (const p of room.table.getSeatedPlayers()) {
+      if (p.stack > 0 && p.status !== 'away') {
+        room.handStartStacks.set(p.playerId, p.stack);
+      }
+    }
+    room.preflopAggressorId = null;
+    room.table.startHand();
+  }
+
+  private recordHandIfCompleted(room: RoomSession): void {
+    if (room.table.street !== 'showdown' || room.table.handId <= room.lastRecordedHandId) return;
+    room.lastRecordedHandId = room.table.handId;
+
+    const winnerSet = new Set<string>();
+    for (const pot of room.table.lastWinners) {
+      for (const w of pot.winners) winnerSet.add(w.playerId);
+    }
+
+    const participants: {
+      playerId: string;
+      nickname: string;
+      isBot: boolean;
+      netDelta: number;
+      won: boolean;
+    }[] = [];
+
+    for (const [playerId, startStack] of room.handStartStacks.entries()) {
+      const p = room.table.getPlayerById(playerId);
+      if (!p) continue;
+      participants.push({
+        playerId,
+        nickname: p.nickname,
+        isBot: room.bots.has(playerId),
+        netDelta: p.stack - startStack,
+        won: winnerSet.has(playerId),
+      });
+    }
+
+    const totalPot = room.table.pots.reduce((sum, pot) => sum + pot.amount, 0);
+    this.historyStore.recordHand({
+      handId: room.table.handId,
+      totalPot,
+      winners: room.table.lastWinners,
+      participants,
+    });
   }
 
   private syncTimers(room: RoomSession): void {
@@ -431,6 +580,69 @@ export class RoomManager {
       room.table.street !== 'showdown' &&
       room.table.currentTurnSeat !== null
     ) {
+      const turnSeat = room.table.currentTurnSeat;
+      const actor = room.table.getSeatedPlayers().find((p) => p.seat === turnSeat);
+      const botPro = actor ? room.bots.get(actor.playerId) : undefined;
+
+      if (actor && botPro) {
+        const expectedHandId = room.table.handId;
+        const expectedSeq = room.table.actionSeq;
+        const legal = room.table.getLegalActions(actor);
+        const delayMs = estimateBotThinkMs({
+          baseMs: 750,
+          street: room.table.street,
+          callAmount: legal.callAmount,
+          bigBlind: room.table.config.bigBlind,
+          stack: actor.stack,
+        });
+        room.table.turnDeadlineMs = Date.now() + delayMs;
+
+        room.turnTimer = setTimeout(() => {
+          if (room.table.handId !== expectedHandId || room.table.actionSeq !== expectedSeq) return;
+          if (room.table.currentTurnSeat !== actor.seat || !actor.holeCards) return;
+
+          const activeSeats = room.table
+            .getSeatedPlayers()
+            .filter((p) => p.holeCards !== null || p.seat === room.table.dealerSeat)
+            .map((p) => p.seat)
+            .sort((a, b) => a - b);
+          const posMap = getSeatPositionsMap(
+            activeSeats,
+            room.table.dealerSeat,
+            room.table.smallBlindSeat,
+            room.table.bigBlindSeat
+          );
+          const botView = room.table.getPlayerView(actor.playerId);
+          const decision = decideBotAction({
+            state: botView,
+            playerId: actor.playerId,
+            holeCards: actor.holeCards,
+            communityCards: room.table.communityCards,
+            street: room.table.street,
+            legal: room.table.getLegalActions(actor),
+            potSize: botView.totalPot,
+            currentBet: room.table.currentBet,
+            stack: actor.stack,
+            bigBlind: room.table.config.bigBlind,
+            style: botPro.style,
+            position: posMap.get(actor.seat),
+            isPreflopAggressor: room.preflopAggressorId === actor.playerId,
+          });
+
+          if (
+            room.table.street === 'preflop' &&
+            (decision.action === 'raise' || decision.action === 'bet' || decision.action === 'allin')
+          ) {
+            room.preflopAggressorId = actor.playerId;
+          }
+          room.table.applyAction(actor.playerId, decision.action, decision.amount);
+          this.recordHandIfCompleted(room);
+          this.syncTimers(room);
+          this.onStateChanged(room);
+        }, delayMs);
+        return;
+      }
+
       const timeoutMs = room.table.config.turnTimeoutSec * 1000;
       room.table.turnDeadlineMs = Date.now() + timeoutMs;
       const expectedHandId = room.table.handId;
@@ -438,14 +650,15 @@ export class RoomManager {
 
       room.turnTimer = setTimeout(() => {
         if (room.table.handId !== expectedHandId || room.table.actionSeq !== expectedSeq) return;
-        const turnSeat = room.table.currentTurnSeat;
-        if (turnSeat === null) return;
-        const actor = room.table.getSeatedPlayers().find((p) => p.seat === turnSeat);
-        if (!actor) return;
+        const curSeat = room.table.currentTurnSeat;
+        if (curSeat === null) return;
+        const curActor = room.table.getSeatedPlayers().find((p) => p.seat === curSeat);
+        if (!curActor) return;
 
-        const legal = room.table.getLegalActions(actor);
+        const legal = room.table.getLegalActions(curActor);
         const autoAction: ActionType = legal.canCheck ? 'check' : 'fold';
-        room.table.applyAction(actor.playerId, autoAction);
+        room.table.applyAction(curActor.playerId, autoAction);
+        this.recordHandIfCompleted(room);
         this.syncTimers(room);
         this.onStateChanged(room);
       }, timeoutMs);
@@ -459,10 +672,16 @@ export class RoomManager {
     this.clearAutoStartTimer(room);
     if (!room.table.canStartHand()) return;
 
+    // Require at least one connected human player so bot-only tables don't spin indefinitely
+    const hasConnectedHuman = room.table
+      .getSeatedPlayers()
+      .some((p) => !room.bots.has(p.playerId) && p.connected);
+    if (!hasConnectedHuman) return;
+
     const delayMs = room.table.config.autoStartDelaySec * 1000;
     room.autoStartTimer = setTimeout(() => {
       if (!room.table.canStartHand()) return;
-      room.table.startHand();
+      this.beginHand(room);
       this.syncTimers(room);
       this.onStateChanged(room);
     }, delayMs);

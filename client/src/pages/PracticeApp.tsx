@@ -38,7 +38,23 @@ import { PlayingCard } from '../components/PlayingCard';
 import { PracticeSetupModal, type PracticeSettings } from '../components/PracticeSetupModal';
 import { LedgerModal } from '../components/LedgerModal';
 import { TutorialDrawer } from '../components/TutorialDrawer';
-import { SessionReviewModal, type SessionDecisionItem } from '../components/SessionReviewModal';
+import {
+  SessionReviewModal,
+  type PracticeLifetimeStats,
+  type SessionDecisionItem,
+} from '../components/SessionReviewModal';
+
+const LIFETIME_KEY = 'texas_practice_history_v1';
+
+function loadLifetimeStats(): PracticeLifetimeStats {
+  try {
+    const raw = localStorage.getItem(LIFETIME_KEY);
+    if (raw) return JSON.parse(raw) as PracticeLifetimeStats;
+  } catch {
+    // ignore
+  }
+  return { sessions: 0, hands: 0, good: 0, mistake: 0, totalNet: 0 };
+}
 import { SquidBadge, SquidBanner } from '../components/SquidBanner';
 
 const pros = new Map(DEEPSTACK_PROS.map(pro => [pro.playerId, pro]));
@@ -125,6 +141,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const [actionFeed, setActionFeed] = useState<string[]>([]);
   const [preflopAggressorId, setPreflopAggressorId] = useState<string | null>(null);
   const [chatterMap, setChatterMap] = useState<Record<string, string>>({});
+  const [lifetimeStats, setLifetimeStats] = useState<PracticeLifetimeStats>(() => loadLifetimeStats());
   const endedSessionHandRef = useRef<number>(0);
 
   const triggerChatter = useCallback((pro: DeepStackPro, event: Parameters<typeof pickBotChatter>[1]) => {
@@ -364,12 +381,30 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const isHumanBusted = (view.street === 'showdown' || view.street === 'waiting') && (humanPlayer?.stack ?? 0) <= 0;
 
   useEffect(() => {
-    if (!settings.showHints) return;
-    if ((isTableCleared || isHumanBusted) && sessionDecisions.length > 0 && endedSessionHandRef.current !== view.handId) {
+    if ((isTableCleared || isHumanBusted) && endedSessionHandRef.current !== view.handId) {
       endedSessionHandRef.current = view.handId;
-      setReviewOpen(true);
+      const good = sessionDecisions.filter((d) => d.feedback.grade === 'good').length;
+      const mistake = sessionDecisions.filter((d) => d.feedback.grade === 'mistake').length;
+      setLifetimeStats((prev) => {
+        const next: PracticeLifetimeStats = {
+          sessions: prev.sessions + 1,
+          hands: prev.hands + view.handId,
+          good: prev.good + good,
+          mistake: prev.mistake + mistake,
+          totalNet: prev.totalNet + humanNet,
+        };
+        try {
+          localStorage.setItem(LIFETIME_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      if (settings.showHints && sessionDecisions.length > 0) {
+        setReviewOpen(true);
+      }
     }
-  }, [settings.showHints, isTableCleared, isHumanBusted, sessionDecisions.length, view.handId]);
+  }, [settings.showHints, isTableCleared, isHumanBusted, sessionDecisions, view.handId, humanNet]);
 
   const winnerIds = useMemo(() => {
     const set = new Set<string>();
@@ -752,6 +787,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
         handCount={view.handId}
         netChips={humanNet}
         decisions={sessionDecisions}
+        lifetimeStats={lifetimeStats}
         onClose={() => setReviewOpen(false)}
         onRestart={() => resetTable(settings)}
       />

@@ -101,10 +101,32 @@ export interface PublicPlayerView {
   totalBetThisHand: number;
   status: PlayerStatus;
   connected: boolean;
+  isBot?: boolean;
   hasCards: boolean;
   revealedCards: [Card, Card] | null;
   lastAction?: ActionType;
   lastActionAmount?: number;
+}
+
+export interface HistoricalPlayerStats {
+  nickname: string;
+  isBot?: boolean;
+  handsPlayed: number;
+  handsWon: number;
+  totalNet: number;
+  lastPlayedAt: number;
+}
+
+export interface HistoricalHandSummary {
+  handId: number;
+  timestamp: number;
+  totalPot: number;
+  winnersText: string;
+}
+
+export interface RoomHistoryView {
+  players: HistoricalPlayerStats[];
+  recentHands: HistoricalHandSummary[];
 }
 
 export interface LegalActionsInfo {
@@ -145,6 +167,7 @@ export interface TableStateView {
   ledger: LedgerEntry[];
   pendingRebuys: { playerId: string; nickname: string; amount: number }[];
   isPaused: boolean;
+  history?: RoomHistoryView;
 }
 
 export interface ChatMessage {
@@ -222,6 +245,15 @@ export interface ClientToServerEvents {
     payload: { playerId: string },
     ack?: (res: { ok: boolean; error?: string }) => void
   ) => void;
+
+  add_bot: (ack?: (res: { ok: boolean; error?: string }) => void) => void;
+
+  remove_bot: (
+    payload: { playerId: string },
+    ack?: (res: { ok: boolean; error?: string }) => void
+  ) => void;
+
+  clear_history: (ack?: (res: { ok: boolean; error?: string }) => void) => void;
 
   send_chat: (payload: { text: string }) => void;
 }

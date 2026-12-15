@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RoomManager } from '../RoomManager.js';
 
@@ -130,5 +133,39 @@ describe('RoomManager multiplayer flow', () => {
     mgr.handleDisconnect('s2');
     const { member: m2Back } = mgr.enterFixedTable('s2_new', '阿强', '', m2.playerToken);
     expect(m2Back.playerId).toBe(m2.playerId);
+  });
+
+  it('supports adding/removing AI bots and persists hand history across restarts', () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'texas-history-'));
+    const historyFile = path.join(tempDir, 'history.json');
+
+    try {
+      const mgr1 = new RoomManager(() => {}, historyFile);
+      const { room } = mgr1.enterFixedTable('s1', '房主', '666');
+      mgr1.sitDown('s1', 0, 2000);
+      mgr1.addBot('s1');
+
+      const botPlayer = room.table.getSeatedPlayers().find((p) => p.playerId.startsWith('bot_'));
+      expect(botPlayer).toBeDefined();
+
+      mgr1.startHand('s1');
+      mgr1.applyAction('s1', room.table.handId, room.table.actionSeq, 'fold');
+      expect(room.table.street).toBe('showdown');
+
+      const view1 = mgr1.buildPlayerView(room, room.table.hostPlayerId);
+      expect(view1.history?.recentHands).toHaveLength(1);
+      expect(view1.history?.players.length).toBe(2);
+
+      mgr1.removeBot('s1', botPlayer!.playerId);
+      expect(room.table.getSeatedPlayers().some((p) => p.playerId === botPlayer!.playerId)).toBe(false);
+
+      const mgr2 = new RoomManager(() => {}, historyFile);
+      const { room: r2, member: m2 } = mgr2.enterFixedTable('s2', '房主', '666');
+      const view2 = mgr2.buildPlayerView(r2, m2.playerId);
+      expect(view2.history?.recentHands).toHaveLength(1);
+      expect(view2.history?.players.length).toBe(2);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

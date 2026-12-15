@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
+  Bot,
   Check,
   Coins,
   LogOut,
@@ -679,6 +680,27 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               {squidError && <p role="alert" className="text-xs text-rose-300">{squidError}</p>}
             </div>
 
+            {/* Bot Controls */}
+            <div className="space-y-2 border-t border-slate-800 pt-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-400 flex items-center gap-1">
+                  <Bot className="w-3.5 h-3.5 text-sky-400" />
+                  <span>电脑陪练 (AI)</span>
+                </span>
+                <button
+                  onClick={() =>
+                    getSocket().emit('add_bot', (res) => {
+                      if (!res.ok) showError(res.error || '添加电脑失败');
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>添加电脑</span>
+                </button>
+              </div>
+            </div>
+
             {/* Kick Seated Players */}
             <div className="space-y-2 border-t border-slate-800 pt-3">
               <div className="text-xs font-semibold text-slate-400">在座玩家</div>
@@ -689,15 +711,28 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                     key={p.playerId}
                     className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/70 text-xs"
                   >
-                    <span>
-                      {p.nickname} ({p.stack})
+                    <span className="flex items-center gap-1.5">
+                      <span>
+                        {p.nickname} ({p.stack})
+                      </span>
+                      {p.isBot && (
+                        <span className="text-[10px] px-1 py-0.5 rounded bg-sky-900/70 text-sky-300 border border-sky-700/60">
+                          AI
+                        </span>
+                      )}
                     </span>
                     <button
-                      onClick={() => getSocket().emit('kick_player', { playerId: p.playerId })}
+                      onClick={() => {
+                        if (p.isBot) {
+                          getSocket().emit('remove_bot', { playerId: p.playerId });
+                        } else {
+                          getSocket().emit('kick_player', { playerId: p.playerId });
+                        }
+                      }}
                       className="text-rose-400 hover:text-rose-300 flex items-center gap-1"
                     >
                       <UserMinus className="w-3.5 h-3.5" />
-                      <span>移出</span>
+                      <span>{p.isBot ? '移除电脑' : '移出'}</span>
                     </button>
                   </div>
                 ))}
@@ -752,6 +787,13 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
         open={ledgerOpen}
         ledger={view.ledger}
         handCount={view.handId}
+        history={view.history}
+        isHost={isHost}
+        onClearHistory={() => {
+          getSocket().emit('clear_history', (res) => {
+            if (!res.ok) showError(res.error || '清空失败');
+          });
+        }}
         onClose={() => setLedgerOpen(false)}
       />
     </div>
@@ -820,8 +862,15 @@ function OnlineSeatBadge({
         }`}
       >
         <div className="text-xs sm:text-sm font-semibold text-slate-100 truncate max-w-[116px] mx-auto">
+          {player.isBot && (
+            <span className="mr-1 text-[10px] px-1 py-0.2 rounded bg-sky-900/80 text-sky-300 border border-sky-700/60">
+              AI
+            </span>
+          )}
           {player.nickname}
-          {!player.connected && <span className="ml-1 text-[10px] text-rose-400">(离线)</span>}
+          {!player.connected && !player.isBot && (
+            <span className="ml-1 text-[10px] text-rose-400">(离线)</span>
+          )}
         </div>
         <div className="text-sm sm:text-base font-bold text-amber-300">
           {player.stack > 0 ? (

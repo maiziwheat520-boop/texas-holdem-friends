@@ -199,6 +199,33 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('add_bot', (ack) => {
+    try {
+      roomManager.addBot(socket.id);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '添加电脑失败' });
+    }
+  });
+
+  socket.on('remove_bot', (payload, ack) => {
+    try {
+      roomManager.removeBot(socket.id, payload.playerId);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '移除电脑失败' });
+    }
+  });
+
+  socket.on('clear_history', (ack) => {
+    try {
+      roomManager.clearHistory(socket.id);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '清空历史失败' });
+    }
+  });
+
   socket.on('send_chat', (payload) => {
     const ctx = roomManager.getContextBySocket(socket.id);
     if (!ctx) return;

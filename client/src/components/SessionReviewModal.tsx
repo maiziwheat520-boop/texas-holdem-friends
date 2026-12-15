@@ -8,6 +8,14 @@ export interface SessionDecisionItem {
   feedback: ActionFeedback;
 }
 
+export interface PracticeLifetimeStats {
+  sessions: number;
+  hands: number;
+  good: number;
+  mistake: number;
+  totalNet: number;
+}
+
 interface SessionReviewModalProps {
   open: boolean;
   isCleared: boolean;
@@ -15,6 +23,7 @@ interface SessionReviewModalProps {
   handCount: number;
   netChips: number;
   decisions: SessionDecisionItem[];
+  lifetimeStats?: PracticeLifetimeStats;
   onClose: () => void;
   onRestart: () => void;
 }
@@ -26,6 +35,7 @@ export function SessionReviewModal({
   handCount,
   netChips,
   decisions,
+  lifetimeStats,
   onClose,
   onRestart,
 }: SessionReviewModalProps) {
@@ -168,6 +178,28 @@ export function SessionReviewModal({
             ))
           )}
         </div>
+
+        {/* Lifetime Stats */}
+        {lifetimeStats && lifetimeStats.sessions > 0 && (
+          <div className="mt-3 px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
+            <span>
+              历史累计：<strong className="text-slate-200">{lifetimeStats.sessions}</strong> 场 ·{' '}
+              <strong className="text-slate-200">{lifetimeStats.hands}</strong> 手
+            </span>
+            <span>
+              总盈亏{' '}
+              <strong
+                className={
+                  lifetimeStats.totalNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }
+              >
+                {lifetimeStats.totalNet >= 0
+                  ? `+${lifetimeStats.totalNet}`
+                  : lifetimeStats.totalNet}
+              </strong>
+            </span>
+          </div>
+        )}
 
         {/* Footer Actions */}
         <div className="mt-4 flex gap-2">
