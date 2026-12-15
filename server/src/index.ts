@@ -1,0 +1,212 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cors from 'cors';
+import express from 'express';
+import { Server } from 'socket.io';
+import type { ClientToServerEvents, ServerToClientEvents } from '@texas/shared';
+import { RoomManager, type RoomSession } from './rooms/RoomManager.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 3001);
+
+const app = express();
+app.use(cors());
+app.get('/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+const httpServer = createServer(app);
+const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+  cors: {
+    origin: true,
+    credentials: true,
+  },
+});
+
+function broadcastRoomState(room: RoomSession): void {
+  for (const member of room.members.values()) {
+    if (member.socketId) {
+      io.to(member.socketId).emit('table_state', roomManager.buildPlayerView(room, member.playerId));
+    }
+  }
+}
+
+const roomManager = new RoomManager(broadcastRoomState);
+
+io.on('connection', (socket) => {
+  socket.on('enter_table', (payload, ack) => {
+    try {
+      const { room, member } = roomManager.enterFixedTable(
+        socket.id,
+        payload.nickname,
+        payload.password,
+        payload.playerToken
+      );
+      socket.join(room.roomCode);
+      ack({
+        ok: true,
+        roomCode: room.roomCode,
+        playerId: member.playerId,
+        playerToken: member.playerToken,
+      });
+      broadcastRoomState(room);
+    } catch (err) {
+      ack({ ok: false, error: err instanceof Error ? err.message : '进入牌桌失败' });
+    }
+  });
+
+  socket.on('create_room', (payload, ack) => {
+    try {
+      const { room, member } = roomManager.createRoom(
+        socket.id,
+        payload.nickname,
+        payload.password,
+        payload.config
+      );
+      socket.join(room.roomCode);
+      ack({
+        ok: true,
+        roomCode: room.roomCode,
+        playerId: member.playerId,
+        playerToken: member.playerToken,
+      });
+      broadcastRoomState(room);
+    } catch (err) {
+      ack({ ok: false, error: err instanceof Error ? err.message : '创建房间失败' });
+    }
+  });
+
+  socket.on('join_room', (payload, ack) => {
+    try {
+      const { room, member } = roomManager.joinRoom(
+        socket.id,
+        payload.roomCode,
+        payload.nickname,
+        payload.password,
+        payload.playerToken
+      );
+      socket.join(room.roomCode);
+      ack({
+        ok: true,
+        roomCode: room.roomCode,
+        playerId: member.playerId,
+        playerToken: member.playerToken,
+      });
+      broadcastRoomState(room);
+    } catch (err) {
+      ack({ ok: false, error: err instanceof Error ? err.message : '加入房间失败' });
+    }
+  });
+
+  socket.on('sit_down', (payload, ack) => {
+    try {
+      roomManager.sitDown(socket.id, payload.seat, payload.buyIn);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '入座失败' });
+    }
+  });
+
+  socket.on('stand_up', (ack) => {
+    try {
+      roomManager.standUp(socket.id);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '离座失败' });
+    }
+  });
+
+  socket.on('start_hand', (ack) => {
+    try {
+      roomManager.startHand(socket.id);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '开始失败' });
+    }
+  });
+
+  socket.on('player_action', (payload, ack) => {
+    try {
+      roomManager.applyAction(socket.id, payload.handId, payload.actionSeq, payload.action, payload.amount);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '操作失败' });
+    }
+  });
+
+  socket.on('request_rebuy', (payload, ack) => {
+    try {
+      roomManager.requestRebuy(socket.id, payload.amount);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '补码申请失败' });
+    }
+  });
+
+  socket.on('approve_rebuy', (payload, ack) => {
+    try {
+      roomManager.approveRebuy(socket.id, payload.playerId, payload.approve);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '审批失败' });
+    }
+  });
+
+  socket.on('update_config', (payload, ack) => {
+    try {
+      roomManager.updateConfig(socket.id, payload);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '更新设置失败' });
+    }
+  });
+
+  socket.on('kick_player', (payload, ack) => {
+    try {
+      const { kickedSocketId } = roomManager.kickPlayer(socket.id, payload.playerId);
+      if (kickedSocketId) {
+        io.to(kickedSocketId).emit('room_kicked', '你已被房主移出房间');
+      }
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '移除失败' });
+    }
+  });
+
+  socket.on('send_chat', (payload) => {
+    const ctx = roomManager.getContextBySocket(socket.id);
+    if (!ctx) return;
+    const text = payload.text.trim().slice(0, 120);
+    if (!text) return;
+    const member = ctx.room.members.get(ctx.playerId);
+    if (!member) return;
+
+    io.to(ctx.room.roomCode).emit('chat_message', {
+      id: randomBytes(4).toString('hex'),
+      playerId: member.playerId,
+      nickname: member.nickname,
+      text,
+      timestamp: Date.now(),
+    });
+  });
+
+  socket.on('disconnect', () => {
+    roomManager.handleDisconnect(socket.id);
+  });
+});
+
+// Serve built client in production
+const clientDistDir = path.resolve(__dirname, '../../client/dist');
+if (existsSync(clientDistDir)) {
+  app.use(express.static(clientDistDir));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(clientDistDir, 'index.html'));
+  });
+}
+
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(`Texas Hold'em server listening on http://0.0.0.0:${PORT}`);
+});

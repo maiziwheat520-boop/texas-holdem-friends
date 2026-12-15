@@ -1,0 +1,164 @@
+import { useEffect, useState } from 'react';
+import { GraduationCap, Lock, Spade, User } from 'lucide-react';
+import { getSocket } from '../lib/socket';
+
+export interface TableSession {
+  roomCode: string;
+  playerId: string;
+  playerToken: string;
+  nickname: string;
+}
+
+interface EntryGateProps {
+  onEntered: (session: TableSession) => void;
+  onEnterPractice: () => void;
+}
+
+const NICK_KEY = 'texas_nickname';
+const TOKEN_KEY = 'texas_main_token';
+
+export function clearSavedTableToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+export function EntryGate({ onEntered, onEnterPractice }: EntryGateProps) {
+  const [nickname, setNickname] = useState(() => localStorage.getItem(NICK_KEY) || '');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Auto-reconnect if returning to the page with a saved token
+  useEffect(() => {
+    const savedToken = localStorage.getItem(TOKEN_KEY);
+    const savedNick = localStorage.getItem(NICK_KEY);
+    if (!savedToken || !savedNick) return;
+
+    const socket = getSocket();
+    setLoading(true);
+    socket.emit(
+      'enter_table',
+      { nickname: savedNick, password: '', playerToken: savedToken },
+      (res) => {
+        setLoading(false);
+        if (res.ok) {
+          onEntered({
+            roomCode: res.roomCode,
+            playerId: res.playerId,
+            playerToken: res.playerToken,
+            nickname: savedNick,
+          });
+        } else {
+          localStorage.removeItem(TOKEN_KEY);
+        }
+      }
+    );
+  }, [onEntered]);
+
+  const handleEnter = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNick = nickname.trim();
+    if (!cleanNick) {
+      setError('请输入你的昵称');
+      return;
+    }
+    if (!password.trim()) {
+      setError('请输入牌桌密码');
+      return;
+    }
+
+    localStorage.setItem(NICK_KEY, cleanNick);
+    setError(null);
+    setLoading(true);
+
+    const socket = getSocket();
+    socket.emit(
+      'enter_table',
+      { nickname: cleanNick, password: password.trim() },
+      (res) => {
+        setLoading(false);
+        if (!res.ok) {
+          setError(res.error);
+          return;
+        }
+        localStorage.setItem(TOKEN_KEY, res.playerToken);
+        onEntered({
+          roomCode: res.roomCode,
+          playerId: res.playerId,
+          playerToken: res.playerToken,
+          nickname: cleanNick,
+        });
+      }
+    );
+  };
+
+  return (
+    <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-sm space-y-4">
+        <div className="text-center space-y-1.5">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-lg">
+            <Spade className="w-6 h-6" />
+          </div>
+          <h1 className="text-2xl font-black tracking-tight text-white">朋友德州局</h1>
+          <p className="text-xs text-slate-400">输入昵称与密码直接上桌</p>
+        </div>
+
+        <form
+          onSubmit={handleEnter}
+          className="rounded-2xl bg-slate-900 border border-slate-800 p-5 shadow-2xl space-y-4"
+        >
+          <div>
+            <label className="block text-xs text-slate-400 mb-1.5 flex items-center gap-1">
+              <User className="w-3.5 h-3.5" />
+              <span>你的昵称</span>
+            </label>
+            <input
+              type="text"
+              maxLength={16}
+              placeholder="例如：老张"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400 mb-1.5 flex items-center gap-1">
+              <Lock className="w-3.5 h-3.5" />
+              <span>进桌密码</span>
+            </label>
+            <input
+              type="password"
+              maxLength={16}
+              placeholder="输入密码"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          {error && (
+            <div className="text-xs px-3 py-2 rounded-xl bg-rose-950/75 border border-rose-700 text-rose-200 text-center">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm shadow-lg transition"
+          >
+            {loading ? '正在进入牌桌…' : '进入牌桌'}
+          </button>
+        </form>
+
+        <button
+          onClick={onEnterPractice}
+          className="w-full py-2.5 px-4 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 text-xs text-slate-400 hover:text-emerald-300 flex items-center justify-center gap-1.5 transition"
+        >
+          <GraduationCap className="w-4 h-4" />
+          <span>单人练习器（AI 教练模式）</span>
+        </button>
+      </div>
+    </div>
+  );
+}

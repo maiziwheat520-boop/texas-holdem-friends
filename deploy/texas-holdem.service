@@ -1,0 +1,16 @@
+[Unit]
+Description=Texas Holdem Friends (Single Table)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/texas-holdem-friends
+Environment=NODE_ENV=production
+Environment=PORT=3001
+Environment=TABLE_PASSWORD=666
+ExecStart=/usr/bin/node /opt/texas-holdem-friends/server/dist/index.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

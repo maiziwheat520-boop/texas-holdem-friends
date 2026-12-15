@@ -1,0 +1,494 @@
+import { randomBytes, randomInt } from 'node:crypto';
+import type {
+  ActionType,
+  RoomConfig,
+  TableStateView,
+} from '@texas/shared';
+import { PokerTable } from '../engine/table.js';
+
+export const DEFAULT_ROOM_CONFIG: RoomConfig = {
+  smallBlind: 10,
+  bigBlind: 20,
+  defaultBuyIn: 2000,
+  minBuyIn: 200,
+  maxBuyIn: 20000,
+  turnTimeoutSec: 30,
+  maxPlayers: 9,
+  autoStartDelaySec: 4,
+};
+
+export interface RoomMember {
+  playerId: string;
+  nickname: string;
+  playerToken: string;
+  socketId: string | null;
+}
+
+export interface RoomSession {
+  roomCode: string;
+  password?: string;
+  table: PokerTable;
+  members: Map<string, RoomMember>;
+  tokenToPlayerId: Map<string, string>;
+  socketToPlayerId: Map<string, string>;
+  pendingRebuys: Map<string, { playerId: string; nickname: string; amount: number }>;
+  turnTimer: NodeJS.Timeout | null;
+  autoStartTimer: NodeJS.Timeout | null;
+}
+
+const ROOM_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+export class RoomManager {
+  private rooms = new Map<string, RoomSession>();
+  private socketToRoom = new Map<string, string>();
+  private onStateChanged: (room: RoomSession) => void;
+
+  constructor(onStateChanged: (room: RoomSession) => void) {
+    this.onStateChanged = onStateChanged;
+  }
+
+  enterFixedTable(
+    socketId: string,
+    nickname: string,
+    password: string,
+    playerToken?: string,
+    fixedCode = 'MAIN',
+    expectedPassword = process.env.TABLE_PASSWORD || '666'
+  ): { room: RoomSession; member: RoomMember } {
+    if (password.trim() !== expectedPassword && !playerToken) {
+      throw new Error('密码错误');
+    }
+
+    let room = this.rooms.get(fixedCode);
+    if (!room) {
+      if (password.trim() !== expectedPassword) {
+        throw new Error('密码错误');
+      }
+      const cleanName = nickname.trim().slice(0, 16);
+      if (!cleanName) throw new Error('请输入昵称');
+
+      const playerId = this.generateId('p');
+      const newToken = randomBytes(16).toString('hex');
+      const table = new PokerTable(fixedCode, playerId, { ...DEFAULT_ROOM_CONFIG });
+      const member: RoomMember = {
+        playerId,
+        nickname: cleanName,
+        playerToken: newToken,
+        socketId,
+      };
+      room = {
+        roomCode: fixedCode,
+        password: expectedPassword,
+        table,
+        members: new Map([[playerId, member]]),
+        tokenToPlayerId: new Map([[newToken, playerId]]),
+        socketToPlayerId: new Map([[socketId, playerId]]),
+        pendingRebuys: new Map(),
+        turnTimer: null,
+        autoStartTimer: null,
+      };
+      this.rooms.set(fixedCode, room);
+      this.socketToRoom.set(socketId, fixedCode);
+      return { room, member };
+    }
+
+    // Validate password unless reconnecting with a known valid token
+    const hasValidToken = Boolean(playerToken && room.tokenToPlayerId.has(playerToken));
+    if (!hasValidToken && password.trim() !== expectedPassword) {
+      throw new Error('密码错误');
+    }
+
+    const res = this.joinRoom(socketId, fixedCode, nickname, expectedPassword, playerToken);
+    // If current host is disconnected and not seated, transfer host to active joiner
+    const currentHost = room.members.get(room.table.hostPlayerId);
+    if (!currentHost || (!currentHost.socketId && !room.table.getPlayerById(room.table.hostPlayerId))) {
+      room.table.hostPlayerId = res.member.playerId;
+    }
+    return res;
+  }
+
+  createRoom(
+    socketId: string,
+    nickname: string,
+    password?: string,
+    configOverride?: Partial<RoomConfig>
+  ): { room: RoomSession; member: RoomMember } {
+    const cleanName = nickname.trim().slice(0, 16);
+    if (!cleanName) throw new Error('请输入昵称');
+
+    const config: RoomConfig = {
+      ...DEFAULT_ROOM_CONFIG,
+      ...configOverride,
+    };
+    if (config.smallBlind <= 0 || config.bigBlind < config.smallBlind) {
+      throw new Error('盲注设置无效');
+    }
+    if (config.maxPlayers < 2 || config.maxPlayers > 9) {
+      throw new Error('人数上限须在 2 到 9 人之间');
+    }
+
+    const roomCode = this.generateRoomCode();
+    const playerId = this.generateId('p');
+    const playerToken = randomBytes(16).toString('hex');
+    const table = new PokerTable(roomCode, playerId, config);
+
+    const member: RoomMember = {
+      playerId,
+      nickname: cleanName,
+      playerToken,
+      socketId,
+    };
+
+    const room: RoomSession = {
+      roomCode,
+      password: password?.trim() || undefined,
+      table,
+      members: new Map([[playerId, member]]),
+      tokenToPlayerId: new Map([[playerToken, playerId]]),
+      socketToPlayerId: new Map([[socketId, playerId]]),
+      pendingRebuys: new Map(),
+      turnTimer: null,
+      autoStartTimer: null,
+    };
+
+    this.rooms.set(roomCode, room);
+    this.socketToRoom.set(socketId, roomCode);
+    return { room, member };
+  }
+
+  joinRoom(
+    socketId: string,
+    roomCodeInput: string,
+    nickname: string,
+    password?: string,
+    playerToken?: string
+  ): { room: RoomSession; member: RoomMember } {
+    const roomCode = roomCodeInput.trim().toUpperCase();
+    const room = this.rooms.get(roomCode);
+    if (!room) throw new Error('房间不存在或已解散');
+
+    // Reconnect via playerToken if valid
+    if (playerToken) {
+      const existingId = room.tokenToPlayerId.get(playerToken);
+      if (existingId) {
+        const member = room.members.get(existingId);
+        if (member) {
+          if (member.socketId) {
+            room.socketToPlayerId.delete(member.socketId);
+            this.socketToRoom.delete(member.socketId);
+          }
+          member.socketId = socketId;
+          if (nickname.trim()) {
+            member.nickname = nickname.trim().slice(0, 16);
+          }
+          room.socketToPlayerId.set(socketId, member.playerId);
+          this.socketToRoom.set(socketId, roomCode);
+          const seated = room.table.getPlayerById(member.playerId);
+          if (seated) {
+            seated.connected = true;
+            seated.nickname = member.nickname;
+          }
+          return { room, member };
+        }
+      }
+    }
+
+    if (room.password && room.password !== password?.trim()) {
+      throw new Error('房间密码错误');
+    }
+
+    const cleanName = nickname.trim().slice(0, 16);
+    if (!cleanName) throw new Error('请输入昵称');
+
+    const playerId = this.generateId('p');
+    const newToken = randomBytes(16).toString('hex');
+    const member: RoomMember = {
+      playerId,
+      nickname: cleanName,
+      playerToken: newToken,
+      socketId,
+    };
+
+    room.members.set(playerId, member);
+    room.tokenToPlayerId.set(newToken, playerId);
+    room.socketToPlayerId.set(socketId, playerId);
+    this.socketToRoom.set(socketId, roomCode);
+
+    return { room, member };
+  }
+
+  getContextBySocket(socketId: string): { room: RoomSession; playerId: string } | null {
+    const roomCode = this.socketToRoom.get(socketId);
+    if (!roomCode) return null;
+    const room = this.rooms.get(roomCode);
+    if (!room) return null;
+    const playerId = room.socketToPlayerId.get(socketId);
+    if (!playerId) return null;
+    return { room, playerId };
+  }
+
+  handleDisconnect(socketId: string): void {
+    const ctx = this.getContextBySocket(socketId);
+    if (!ctx) return;
+    const { room, playerId } = ctx;
+
+    room.socketToPlayerId.delete(socketId);
+    this.socketToRoom.delete(socketId);
+
+    const member = room.members.get(playerId);
+    if (member && member.socketId === socketId) {
+      member.socketId = null;
+    }
+
+    const seated = room.table.getPlayerById(playerId);
+    if (seated) {
+      seated.connected = false;
+    }
+
+    // If host disconnected and is not seated, hand over host to another connected member
+    if (room.table.hostPlayerId === playerId && !seated) {
+      const nextHost = Array.from(room.members.values()).find((m) => m.socketId !== null);
+      if (nextHost) {
+        room.table.hostPlayerId = nextHost.playerId;
+      }
+    }
+
+    this.onStateChanged(room);
+  }
+
+  sitDown(socketId: string, seat: number, buyIn?: number): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    const member = room.members.get(playerId)!;
+    const amount = buyIn ?? room.table.config.defaultBuyIn;
+    room.table.sitDown(playerId, member.nickname, seat, amount);
+    this.scheduleAutoStartIfReady(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  standUp(socketId: string): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    room.table.standUp(playerId);
+    room.pendingRebuys.delete(playerId);
+    this.syncTimers(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  startHand(socketId: string): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以手动开始发牌');
+    }
+    this.clearAutoStartTimer(room);
+    room.table.startHand();
+    this.syncTimers(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  applyAction(
+    socketId: string,
+    handId: number,
+    actionSeq: number,
+    action: ActionType,
+    amount?: number
+  ): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+
+    if (room.table.handId !== handId || room.table.actionSeq !== actionSeq) {
+      throw new Error('牌局状态已更新，请勿重复操作');
+    }
+
+    room.table.applyAction(playerId, action, amount);
+    this.syncTimers(room);
+    this.onStateChanged(room);
+    return room;
+  }
+
+  requestRebuy(socketId: string, amount: number): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    const seated = room.table.getPlayerById(playerId);
+    if (!seated) throw new Error('请先入座');
+    if (!Number.isInteger(amount) || amount <= 0) throw new Error('补码金额无效');
+
+    if (room.table.hostPlayerId === playerId) {
+      room.table.addRebuy(playerId, amount);
+    } else {
+      room.pendingRebuys.set(playerId, {
+        playerId,
+        nickname: seated.nickname,
+        amount,
+      });
+    }
+    this.onStateChanged(room);
+    return room;
+  }
+
+  approveRebuy(socketId: string, targetPlayerId: string, approve: boolean): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以审批补码');
+    }
+
+    const req = room.pendingRebuys.get(targetPlayerId);
+    if (!req) throw new Error('补码申请不存在');
+    room.pendingRebuys.delete(targetPlayerId);
+
+    if (approve) {
+      room.table.addRebuy(targetPlayerId, req.amount);
+      this.scheduleAutoStartIfReady(room);
+    }
+    this.onStateChanged(room);
+    return room;
+  }
+
+  updateConfig(socketId: string, patch: Partial<RoomConfig> & { isPaused?: boolean }): RoomSession {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以修改房间设置');
+    }
+
+    if (typeof patch.isPaused === 'boolean') {
+      room.table.isPaused = patch.isPaused;
+    }
+    if (patch.smallBlind !== undefined && patch.smallBlind > 0) {
+      room.table.config.smallBlind = patch.smallBlind;
+    }
+    if (patch.bigBlind !== undefined && patch.bigBlind >= room.table.config.smallBlind) {
+      room.table.config.bigBlind = patch.bigBlind;
+    }
+    if (patch.turnTimeoutSec !== undefined && patch.turnTimeoutSec >= 10) {
+      room.table.config.turnTimeoutSec = patch.turnTimeoutSec;
+    }
+
+    if (room.table.isPaused) {
+      this.clearAutoStartTimer(room);
+    } else {
+      this.scheduleAutoStartIfReady(room);
+    }
+    this.onStateChanged(room);
+    return room;
+  }
+
+  kickPlayer(socketId: string, targetPlayerId: string): { room: RoomSession; kickedSocketId: string | null } {
+    const ctx = this.requireContext(socketId);
+    const { room, playerId } = ctx;
+    if (room.table.hostPlayerId !== playerId) {
+      throw new Error('只有房主可以移除玩家');
+    }
+    if (targetPlayerId === playerId) {
+      throw new Error('不能移除自己');
+    }
+
+    room.table.standUp(targetPlayerId);
+    room.pendingRebuys.delete(targetPlayerId);
+    const targetMember = room.members.get(targetPlayerId);
+    const kickedSocketId = targetMember?.socketId ?? null;
+    if (kickedSocketId) {
+      room.socketToPlayerId.delete(kickedSocketId);
+      this.socketToRoom.delete(kickedSocketId);
+    }
+    if (targetMember) {
+      room.tokenToPlayerId.delete(targetMember.playerToken);
+      room.members.delete(targetPlayerId);
+    }
+
+    this.syncTimers(room);
+    this.onStateChanged(room);
+    return { room, kickedSocketId };
+  }
+
+  buildPlayerView(room: RoomSession, playerId: string): TableStateView {
+    const view = room.table.getPlayerView(playerId);
+    view.pendingRebuys = Array.from(room.pendingRebuys.values());
+    return view;
+  }
+
+  private syncTimers(room: RoomSession): void {
+    this.clearTurnTimer(room);
+
+    if (
+      room.table.street !== 'waiting' &&
+      room.table.street !== 'showdown' &&
+      room.table.currentTurnSeat !== null
+    ) {
+      const timeoutMs = room.table.config.turnTimeoutSec * 1000;
+      room.table.turnDeadlineMs = Date.now() + timeoutMs;
+      const expectedHandId = room.table.handId;
+      const expectedSeq = room.table.actionSeq;
+
+      room.turnTimer = setTimeout(() => {
+        if (room.table.handId !== expectedHandId || room.table.actionSeq !== expectedSeq) return;
+        const turnSeat = room.table.currentTurnSeat;
+        if (turnSeat === null) return;
+        const actor = room.table.getSeatedPlayers().find((p) => p.seat === turnSeat);
+        if (!actor) return;
+
+        const legal = room.table.getLegalActions(actor);
+        const autoAction: ActionType = legal.canCheck ? 'check' : 'fold';
+        room.table.applyAction(actor.playerId, autoAction);
+        this.syncTimers(room);
+        this.onStateChanged(room);
+      }, timeoutMs);
+    } else {
+      room.table.turnDeadlineMs = null;
+      this.scheduleAutoStartIfReady(room);
+    }
+  }
+
+  private scheduleAutoStartIfReady(room: RoomSession): void {
+    this.clearAutoStartTimer(room);
+    if (!room.table.canStartHand()) return;
+
+    const delayMs = room.table.config.autoStartDelaySec * 1000;
+    room.autoStartTimer = setTimeout(() => {
+      if (!room.table.canStartHand()) return;
+      room.table.startHand();
+      this.syncTimers(room);
+      this.onStateChanged(room);
+    }, delayMs);
+  }
+
+  private clearTurnTimer(room: RoomSession): void {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+  }
+
+  private clearAutoStartTimer(room: RoomSession): void {
+    if (room.autoStartTimer) {
+      clearTimeout(room.autoStartTimer);
+      room.autoStartTimer = null;
+    }
+  }
+
+  private requireContext(socketId: string): { room: RoomSession; playerId: string } {
+    const ctx = this.getContextBySocket(socketId);
+    if (!ctx) throw new Error('未加入房间或连接已断开');
+    return ctx;
+  }
+
+  private generateRoomCode(): string {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      let code = '';
+      for (let i = 0; i < 6; i++) {
+        code += ROOM_ALPHABET[randomInt(0, ROOM_ALPHABET.length)];
+      }
+      if (!this.rooms.has(code)) return code;
+    }
+    throw new Error('生成房间号失败');
+  }
+
+  private generateId(prefix: string): string {
+    return `${prefix}_${randomBytes(6).toString('hex')}`;
+  }
+}

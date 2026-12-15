@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.deploy-stage/
+*.tar.gz
+*.tsbuildinfo
+.DS_Store
