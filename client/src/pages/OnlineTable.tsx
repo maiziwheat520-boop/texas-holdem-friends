@@ -206,6 +206,14 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
   const isMyTurn = view.currentTurnSeat !== null && view.currentTurnSeat === view.mySeat && view.legalActions !== null;
   const legal = view.legalActions;
   const myPlayer = view.players.find((p) => p.playerId === view.myPlayerId);
+  const botPlayers = view.players.filter((p) => p.isBot);
+  const handleRemoveLastBot = () => {
+    const target = botPlayers[botPlayers.length - 1];
+    if (!target) return;
+    getSocket().emit('remove_bot', { playerId: target.playerId }, (res) => {
+      if (!res.ok) showError(res.error || '移除电脑失败');
+    });
+  };
   const turnSecondsLeft =
     view.turnDeadlineMs !== null ? Math.max(0, Math.ceil((view.turnDeadlineMs - nowMs) / 1000)) : null;
 
@@ -229,19 +237,31 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
         <div className="flex items-center gap-1.5">
           {isHost && (
-            <button
-              onClick={() =>
-                getSocket().emit('add_bot', (res) => {
-                  if (!res.ok) showError(res.error || '添加电脑失败');
-                })
-              }
-              title="添加 AI 电脑入座"
-              className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1"
-            >
-              <Bot className="w-3.5 h-3.5" />
-              <span className="sm:hidden">+AI</span>
-              <span className="hidden sm:inline">+ 加电脑</span>
-            </button>
+            <>
+              <button
+                onClick={() =>
+                  getSocket().emit('add_bot', (res) => {
+                    if (!res.ok) showError(res.error || '添加电脑失败');
+                  })
+                }
+                title="添加 AI 电脑入座"
+                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span className="sm:hidden">+AI</span>
+                <span className="hidden sm:inline">+ 加电脑</span>
+              </button>
+              {botPlayers.length > 0 && (
+                <button
+                  onClick={handleRemoveLastBot}
+                  title="移除一位 AI 电脑"
+                  className="px-2 py-1.5 rounded-lg bg-rose-900/80 hover:bg-rose-800 border border-rose-700/60 text-rose-100 text-xs font-semibold flex items-center gap-1"
+                >
+                  <span className="sm:hidden">-AI</span>
+                  <span className="hidden sm:inline">- 减电脑</span>
+                </button>
+              )}
+            </>
           )}
 
           {myPlayer && (
@@ -384,6 +404,14 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 isSB={view.smallBlindSeat === realSeat}
                 isBB={view.bigBlindSeat === realSeat}
                 bigBlind={view.config.bigBlind}
+                onRemoveBot={
+                  isHost && player.isBot
+                    ? () =>
+                        getSocket().emit('remove_bot', { playerId: player.playerId }, (res) => {
+                          if (!res.ok) showError(res.error || '移除电脑失败');
+                        })
+                    : undefined
+                }
               />
             );
           })}
@@ -422,11 +450,19 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                         if (!res.ok) showError(res.error || '添加电脑失败');
                       })
                     }
-                    className="px-3.5 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0"
+                    className="px-3 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center gap-1 shrink-0"
                   >
                     <Bot className="w-4 h-4" />
                     <span>+ 加电脑</span>
                   </button>
+                  {botPlayers.length > 0 && (
+                    <button
+                      onClick={handleRemoveLastBot}
+                      className="px-3 py-3 rounded-xl bg-rose-900/80 hover:bg-rose-800 border border-rose-700/60 text-rose-100 font-semibold text-sm shrink-0"
+                    >
+                      - 减电脑
+                    </button>
+                  )}
                   <button
                     onClick={() =>
                       getSocket().emit('start_hand', (res) => {
@@ -840,6 +876,7 @@ function OnlineSeatBadge({
   isSB,
   isBB,
   bigBlind,
+  onRemoveBot,
 }: {
   player: PublicPlayerView;
   squid: TableStateView['squid'];
@@ -852,6 +889,7 @@ function OnlineSeatBadge({
   isSB: boolean;
   isBB: boolean;
   bigBlind: number;
+  onRemoveBot?: () => void;
 }) {
   const isFolded = player.status === 'folded';
   const cardsToShow = player.revealedCards;
@@ -889,6 +927,19 @@ function OnlineSeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
+        {onRemoveBot && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemoveBot();
+            }}
+            title="移除此电脑"
+            className="absolute -top-2 -left-2 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center shadow-md"
+          >
+            ×
+          </button>
+        )}
         <div className="text-xs sm:text-sm font-semibold text-slate-100 truncate max-w-[116px] mx-auto">
           {player.isBot && (
             <span className="mr-1 text-[10px] px-1 py-0.2 rounded bg-sky-900/80 text-sky-300 border border-sky-700/60">
