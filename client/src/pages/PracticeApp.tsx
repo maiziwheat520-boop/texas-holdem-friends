@@ -139,7 +139,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
         delete next[playerId];
         return next;
       });
-    }, 2400);
+    }, 5500);
   }, []);
 
   const syncView = useCallback(() => {
@@ -868,7 +868,7 @@ function SeatBadge({
       className={`table-seat absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 ${chatter ? 'z-20' : 'z-10'}`}
     >
       {chatter && (
-        <div className="absolute top-full mt-0.5 w-max max-w-full px-1.5 py-1 rounded-lg bg-amber-300 text-center text-slate-950 text-[11px] font-bold shadow-lg">
+        <div className="absolute top-full mt-1 w-max max-w-[180px] px-2.5 py-1 rounded-lg bg-amber-300 text-center text-slate-950 text-xs sm:text-sm font-bold shadow-lg">
           {chatter}
         </div>
       )}
