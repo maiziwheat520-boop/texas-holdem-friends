@@ -255,51 +255,121 @@ export function analyzeSituationForCoach(params: SquidContext & {
   }
 
   const solved = Hand.solve([...holeCards, ...communityCards]);
-  const handNameZh = HAND_NAME_ZH[solved.name] ?? solved.name;
+  const rawHandNameZh = HAND_NAME_ZH[solved.name] ?? solved.name;
   const { outs, drawDesc } = estimateOuts(holeCards, communityCards);
   const multiplier = street === 'flop' ? 4 : street === 'turn' ? 2 : 0;
   const estimatedEquityPct = outs > 0 && multiplier > 0 ? Math.min(65, outs * multiplier) : null;
+
+  // Detect board-gifted pairs/trips/full-house so coach never misleads player into overvaluing board cards
+  const boardRanks = communityCards.map((c) => RANK_VALUE[c[0]]);
+  const holeRanks = [RANK_VALUE[holeCards[0][0]], RANK_VALUE[holeCards[1][0]]];
+  const isPocketPair = holeRanks[0] === holeRanks[1];
+  const hitHole0 = boardRanks.includes(holeRanks[0]);
+  const hitHole1 = boardRanks.includes(holeRanks[1]);
+
+  const boardRankCounts: Record<number, number> = {};
+  for (const r of boardRanks) boardRankCounts[r] = (boardRankCounts[r] ?? 0) + 1;
+  const boardPairRanks = Object.entries(boardRankCounts)
+    .filter(([, cnt]) => cnt >= 2)
+    .map(([r]) => Number(r));
+  const boardTripsRank = Object.entries(boardRankCounts).find(([, cnt]) => cnt >= 3)?.[0];
+
+  let effectiveRank = solved.rank;
+  let handNameZh = rawHandNameZh;
+  if (solved.rank === 2 && boardPairRanks.length >= 1 && !hitHole0 && !hitHole1 && !isPocketPair) {
+    effectiveRank = 1;
+    handNameZh = '仅高牌（牌面公对）';
+  } else if (solved.rank === 3 && boardPairRanks.length >= 2 && !hitHole0 && !hitHole1 && !isPocketPair) {
+    effectiveRank = 1;
+    handNameZh = '仅高牌（牌面双公对）';
+  } else if (solved.rank === 3 && boardPairRanks.length === 1) {
+    const pRank = boardPairRanks[0];
+    const pairedOther = (hitHole0 && holeRanks[0] !== pRank) || (hitHole1 && holeRanks[1] !== pRank) || isPocketPair;
+    if (!pairedOther) {
+      effectiveRank = 1;
+      handNameZh = '仅高牌（牌面公对）';
+    }
+  } else if (solved.rank === 4 && boardTripsRank !== undefined && !isPocketPair && !hitHole0 && !hitHole1) {
+    effectiveRank = 1;
+    handNameZh = '仅高牌（牌面自带三条）';
+  }
+
+  // Board texture analysis (flush & straight threats)
+  const boardSuits: Record<string, number> = {};
+  for (const c of communityCards) boardSuits[c[1]] = (boardSuits[c[1]] ?? 0) + 1;
+  const maxBoardSuit = Math.max(...Object.values(boardSuits));
+  const uniqueBoardRanks = Array.from(new Set(boardRanks)).sort((a, b) => a - b);
+  if (uniqueBoardRanks.includes(14) && !uniqueBoardRanks.includes(1)) uniqueBoardRanks.unshift(1);
+  let maxConn = 1;
+  for (let i = 0; i < uniqueBoardRanks.length; i++) {
+    let cnt = 1;
+    for (let j = i + 1; j < uniqueBoardRanks.length; j++) {
+      if (uniqueBoardRanks[j] - uniqueBoardRanks[i] <= 4) cnt++;
+    }
+    if (cnt > maxConn) maxConn = cnt;
+  }
+
+  const boardWarnings: string[] = [];
+  if (maxBoardSuit >= 4) boardWarnings.push('牌面4张同花极危险');
+  else if (maxBoardSuit === 3) boardWarnings.push('牌面有3张同花听牌/成花可能');
+  if (maxConn >= 4) boardWarnings.push('牌面4张连顺威胁极大');
+  else if (maxConn === 3) boardWarnings.push('牌面连张成顺威胁');
+  if (boardPairRanks.length >= 1) boardWarnings.push('牌面有公对需防葫芦/三条');
+  const boardNote = boardWarnings.length > 0 ? `（${boardWarnings[0]}）` : '（干燥牌面）';
+  const highBoardThreat = maxBoardSuit >= 4 || maxConn >= 4;
 
   let recommendation = '';
   let recommendedAction = '过牌';
   let verdict: CoachAnalysis['verdict'] = 'neutral';
 
-  if (solved.rank >= 3) {
+  if (effectiveRank >= 6) {
     verdict = 'good';
     recommendedAction = legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
-    recommendation = `你已击中 ${handNameZh}，属强成牌。建议主动下 1/2~2/3 底池拿价值，保护手牌。`;
-  } else if (solved.rank === 2) {
-    verdict = 'good';
-    recommendedAction = legal?.canCheck ? '过牌控池或小注试探' : '适度跟注';
+    recommendation = `你已击中 ${handNameZh}${boardNote}，属极强成牌。建议主动构建底池拿价值。`;
+  } else if (effectiveRank >= 3) {
+    if (highBoardThreat) {
+      verdict = 'neutral';
+      recommendedAction = legal?.canCheck ? '过牌控池' : '谨慎跟注 / 防守';
+      recommendation = `你有 ${handNameZh}，但${boardWarnings.join('且')}，面对重注切勿盲目打光。`;
+    } else {
+      verdict = 'good';
+      recommendedAction = legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
+      recommendation = `你已击中 ${handNameZh}${boardNote}，属强成牌。建议主动下 1/2~2/3 底池拿价值。`;
+    }
+  } else if (effectiveRank === 2) {
+    verdict = highBoardThreat ? 'neutral' : 'good';
+    recommendedAction = legal?.canCheck ? '过牌控池或小注试探' : highBoardThreat ? '谨慎跟注或弃牌' : '适度跟注';
     const extra = drawDesc.length ? ` + ${drawDesc.join('、')}` : '';
-    recommendation = `当前为 ${handNameZh}${extra}。有摊牌价值，避免面对超池加注时过度恋战。`;
+    recommendation = `当前为 ${handNameZh}${extra}${boardNote}。${
+      highBoardThreat ? '危险牌面单对子价值大降，避免面对重注硬跟。' : '有摊牌价值，控制好底池大小。'
+    }`;
   } else if (estimatedEquityPct !== null && potOddsPct !== null) {
     if (estimatedEquityPct >= potOddsPct) {
       verdict = 'good';
       recommendedAction = '跟注 (+EV)';
-      recommendation = `你有 ${drawDesc.join('、')}，估算胜率约 ${estimatedEquityPct}% > 所需底池赔率 ${potOddsPct}%，跟注期望为正（+EV）。`;
+      recommendation = `你有 ${drawDesc.join('、')}${boardNote}，估算胜率约 ${estimatedEquityPct}% > 所需底池赔率 ${potOddsPct}%，跟注期望为正（+EV）。`;
     } else {
       verdict = 'caution';
       recommendedAction = '弃牌 (赔率不足)';
-      recommendation = `估算听牌胜率约 ${estimatedEquityPct}% < 所需底池赔率 ${potOddsPct}%，直接跟注赔率不足。`;
+      recommendation = `估算听牌胜率约 ${estimatedEquityPct}% < 所需底池赔率 ${potOddsPct}%${boardNote}，直接跟注赔率不足。`;
     }
   } else if (drawDesc.length > 0) {
     verdict = 'neutral';
     recommendedAction = legal?.canCheck ? '免费过牌或半诈唬' : '结合赔率决定';
-    recommendation = `目前有 ${drawDesc.join('、')}（约 ${estimatedEquityPct ?? 0}% 概率击中），可尝试半诈唬或免费看下一张牌。`;
+    recommendation = `目前有 ${drawDesc.join('、')}${boardNote}（约 ${estimatedEquityPct ?? 0}% 概率击中），可尝试半诈唬或免费看下一张牌。`;
   } else {
     verdict = 'caution';
     recommendedAction = legal?.canCheck ? '过牌控池' : '弃牌止损';
     recommendation = legal?.canCheck
-      ? `当前仅 ${handNameZh} 且无明显听牌，建议过牌控池。`
-      : `当前仅 ${handNameZh}，面对对手下注建议果断弃牌止损。`;
+      ? `当前仅 ${handNameZh}${boardNote}，切勿误当成牌打价值，过牌即可。`
+      : `当前仅 ${handNameZh}${boardNote}，面对对手下注建议果断弃牌止损。`;
   }
 
   return {
     position,
     positionLabel,
     handNotation: notation,
-    handTitle: drawDesc.length > 0 && solved.rank <= 2 ? `${handNameZh} · ${drawDesc[0]}` : handNameZh,
+    handTitle: drawDesc.length > 0 && effectiveRank <= 2 ? `${handNameZh} · ${drawDesc[0]}` : handNameZh,
     outs,
     estimatedEquityPct,
     potOddsPct,

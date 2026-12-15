@@ -442,4 +442,45 @@ describe('Upgraded Bot AI', () => {
     });
     expect(postFeedback.grade).toBe('mistake');
   });
+
+  it('does not treat board-gifted pair/two-pair as player made hand and warns on 4-flush board', () => {
+    const legal = {
+      canFold: true,
+      canCheck: false,
+      canCall: true,
+      callAmount: 100,
+      canBet: false,
+      canRaise: false,
+      minBetOrRaiseTo: 100,
+      maxBetOrRaiseTo: 1000,
+    };
+
+    // Board has Ks-Kh-7c-4d-2s, player holds 8s-3d (pure air)
+    const boardPairAnalysis = analyzeSituationForCoach({
+      holeCards: ['8s', '3d'],
+      communityCards: ['Ks', 'Kh', '7c', '4d', '2s'],
+      street: 'river',
+      position: 'BTN',
+      legal,
+      potSize: 200,
+      currentBet: 100,
+      bigBlind: 20,
+    })!;
+    expect(boardPairAnalysis.verdict).toBe('caution');
+    expect(boardPairAnalysis.handTitle).toContain('公对');
+
+    // 4-flush board As-9s-4s-2s-Kc, player holds Kd-9d (two pair, no spade)
+    const fourFlushAnalysis = analyzeSituationForCoach({
+      holeCards: ['Kd', '9d'],
+      communityCards: ['As', '9s', '4s', '2s', 'Kc'],
+      street: 'river',
+      position: 'CO',
+      legal,
+      potSize: 300,
+      currentBet: 100,
+      bigBlind: 20,
+    })!;
+    expect(fourFlushAnalysis.verdict).toBe('neutral');
+    expect(fourFlushAnalysis.recommendation).toContain('4张同花');
+  });
 });
