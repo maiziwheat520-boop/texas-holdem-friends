@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  ClipboardCheck,
   Coins,
   Eye,
   EyeOff,
@@ -37,6 +38,7 @@ import { PlayingCard } from '../components/PlayingCard';
 import { PracticeSetupModal, type PracticeSettings } from '../components/PracticeSetupModal';
 import { LedgerModal } from '../components/LedgerModal';
 import { TutorialDrawer } from '../components/TutorialDrawer';
+import { SessionReviewModal, type SessionDecisionItem } from '../components/SessionReviewModal';
 import { SquidBadge, SquidBanner } from '../components/SquidBanner';
 
 const pros = new Map(DEEPSTACK_PROS.map(pro => [pro.playerId, pro]));
@@ -115,15 +117,15 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const [setupOpen, setSetupOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [handDecisions, setHandDecisions] = useState<{ street: string; feedback: ActionFeedback }[]>([]);
-  const [trainingStats, setTrainingStats] = useState({ good: 0, mistake: 0 });
-  const scoredHandIdRef = useRef<number>(0);
+  const [sessionDecisions, setSessionDecisions] = useState<SessionDecisionItem[]>([]);
   const [blindLevelIdx, setBlindLevelIdx] = useState(0);
   const [blindNotice, setBlindNotice] = useState<string | null>(null);
   const [actionFeed, setActionFeed] = useState<string[]>([]);
   const [preflopAggressorId, setPreflopAggressorId] = useState<string | null>(null);
   const [chatterMap, setChatterMap] = useState<Record<string, string>>({});
+  const endedSessionHandRef = useRef<number>(0);
 
   const triggerChatter = useCallback((pro: DeepStackPro, event: Parameters<typeof pickBotChatter>[1]) => {
     const { playerId } = pro;
@@ -166,9 +168,9 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
     setSettings(nextSettings);
     tableRef.current = createPracticeTable(nextSettings);
     setErrorMsg(null);
-    setHandDecisions([]);
-    setTrainingStats({ good: 0, mistake: 0 });
-    scoredHandIdRef.current = 0;
+    setSessionDecisions([]);
+    setReviewOpen(false);
+    endedSessionHandRef.current = 0;
     setBlindLevelIdx(0);
     setBlindNotice(null);
     setActionFeed([]);
@@ -232,7 +234,6 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
     }
 
     setErrorMsg(null);
-    setHandDecisions([]);
     setActionFeed([]);
     setPreflopAggressorId(null);
     setChatterMap({});
@@ -258,9 +259,9 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
           turn: '转牌',
           river: '河牌',
         };
-        setHandDecisions((prev) => [
+        setSessionDecisions((prev) => [
           ...prev,
-          { street: streetLabel[view.street] ?? view.street, feedback },
+          { handId: view.handId, street: streetLabel[view.street] ?? view.street, feedback },
         ]);
       }
       if (view.street === 'preflop' && (action === 'raise' || action === 'bet' || action === 'allin')) {
@@ -275,23 +276,6 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       setErrorMsg(err instanceof Error ? err.message : '操作失败');
     }
   };
-
-  // Aggregate hand training stats only after the entire hand reaches showdown
-  useEffect(() => {
-    if (view.street !== 'showdown' || handDecisions.length === 0) return;
-    if (scoredHandIdRef.current === view.handId) return;
-    scoredHandIdRef.current = view.handId;
-
-    let goodAdd = 0;
-    let mistakeAdd = 0;
-    for (const d of handDecisions) {
-      if (d.feedback.grade === 'good') goodAdd += 1;
-      else if (d.feedback.grade === 'mistake') mistakeAdd += 1;
-    }
-    if (goodAdd > 0 || mistakeAdd > 0) {
-      setTrainingStats((s) => ({ good: s.good + goodAdd, mistake: s.mistake + mistakeAdd }));
-    }
-  }, [view.street, view.handId, handDecisions]);
 
   useEffect(() => {
     if (setupOpen || view.street === 'waiting' || view.street === 'showdown') return;
@@ -374,9 +358,19 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
 
   const seatPositions = useMemo(() => getSeatPositions(settings.playerCount), [settings.playerCount]);
   const humanPlayer = view.players.find((p) => p.playerId === 'human');
+  const humanNet = view.ledger.find((e) => e.playerId === 'human')?.net ?? 0;
   const alivePlayersCount = view.players.filter((p) => p.stack > 0).length;
   const isTableCleared = (view.street === 'showdown' || view.street === 'waiting') && alivePlayersCount < 2 && (humanPlayer?.stack ?? 0) > 0;
   const isHumanBusted = (view.street === 'showdown' || view.street === 'waiting') && (humanPlayer?.stack ?? 0) <= 0;
+
+  useEffect(() => {
+    if (!settings.showHints) return;
+    if ((isTableCleared || isHumanBusted) && sessionDecisions.length > 0 && endedSessionHandRef.current !== view.handId) {
+      endedSessionHandRef.current = view.handId;
+      setReviewOpen(true);
+    }
+  }, [settings.showHints, isTableCleared, isHumanBusted, sessionDecisions.length, view.handId]);
+
   const winnerIds = useMemo(() => {
     const set = new Set<string>();
     for (const pot of view.lastWinners) {
@@ -389,26 +383,9 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
   const legal = view.legalActions;
 
   // Desktop keyboard shortcuts: F = Fold, C = Check/Call, R = Bet/Raise, Space = Next hand
-  // Aggregate hand training stats only after the entire hand reaches showdown
-  useEffect(() => {
-    if (view.street !== 'showdown' || handDecisions.length === 0) return;
-    if (scoredHandIdRef.current === view.handId) return;
-    scoredHandIdRef.current = view.handId;
-
-    let goodAdd = 0;
-    let mistakeAdd = 0;
-    for (const d of handDecisions) {
-      if (d.feedback.grade === 'good') goodAdd += 1;
-      else if (d.feedback.grade === 'mistake') mistakeAdd += 1;
-    }
-    if (goodAdd > 0 || mistakeAdd > 0) {
-      setTrainingStats((s) => ({ good: s.good + goodAdd, mistake: s.mistake + mistakeAdd }));
-    }
-  }, [view.street, view.handId, handDecisions]);
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (setupOpen || ledgerOpen || tutorialOpen) return;
+      if (setupOpen || ledgerOpen || tutorialOpen || reviewOpen) return;
       if (e.target instanceof Element && e.target.closest('dialog, aside button')) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const key = e.key.toLowerCase();
@@ -456,16 +433,16 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
           <span className="text-xs sm:text-sm px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
             {alivePlayersCount}/{settings.playerCount}人 · Lv.{blindLevelIdx + 1} ({view.config.smallBlind}/{view.config.bigBlind}) · #{view.handId}
           </span>
-          {(trainingStats.good > 0 || trainingStats.mistake > 0) && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs sm:text-sm px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-slate-700">
-              <span className="text-emerald-400">+EV {trainingStats.good}</span>
-              <span className="text-slate-600">/</span>
-              <span className="text-rose-400">失误 {trainingStats.mistake}</span>
-            </span>
-          )}
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setReviewOpen(true)}
+            className="p-2 rounded-lg bg-slate-800 border border-slate-700 text-emerald-300 hover:bg-slate-750 flex items-center gap-1 text-xs"
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            <span className="hidden sm:inline">复盘</span>
+          </button>
           <button
             onClick={() => setTutorialOpen(true)}
             className="p-2 rounded-lg bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60 flex items-center gap-1 text-xs"
@@ -598,49 +575,6 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
           </div>
         )}
 
-        {settings.showHints && view.street === 'showdown' && handDecisions.length > 0 && (
-          <div className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border border-slate-700 bg-slate-900/95 text-slate-200 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1">
-              <span className="font-bold text-emerald-300">
-                本手动作总评（共 {handDecisions.length} 步）
-              </span>
-              <span className="text-xs text-slate-400">
-                +EV {handDecisions.filter((d) => d.feedback.grade === 'good').length} · 失误{' '}
-                {handDecisions.filter((d) => d.feedback.grade === 'mistake').length}
-              </span>
-            </div>
-            <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
-              {handDecisions.map((item, idx) => (
-                <div
-                  key={idx}
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs ${
-                    item.feedback.grade === 'good'
-                      ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-200'
-                      : item.feedback.grade === 'mistake'
-                      ? 'bg-rose-950/50 border-rose-800/60 text-rose-200'
-                      : 'bg-slate-800/60 border-slate-700/60 text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 font-semibold">
-                    <span>
-                      [{item.street}] {item.feedback.title}
-                    </span>
-                    <span className="shrink-0 opacity-90">
-                      你选: {item.feedback.yourActionLabel} / 推荐: {item.feedback.recommendedActionLabel}
-                    </span>
-                  </div>
-                  {item.feedback.mathSummary && (
-                    <div className="opacity-75 mt-0.5 text-[11px]">{item.feedback.mathSummary}</div>
-                  )}
-                  {item.feedback.explanation && (
-                    <div className="opacity-90 mt-0.5">{item.feedback.explanation}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {isMyTurn && view.myHoleCards && (
           <div className="w-full text-xs sm:text-sm px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 flex flex-wrap items-center justify-between gap-1">
             <span className="flex items-center gap-1.5">
@@ -648,9 +582,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               <span>你的位置：{POSITION_DESC[myPosition]}</span>
             </span>
             <span className="text-xs text-slate-400">
-              {settings.showHints
-                ? `本手结束后统一评分${handDecisions.length > 0 ? `（已记录 ${handDecisions.length} 步）` : ''}`
-                : '教练评分已关闭'}
+              {settings.showHints ? '整场对局结束后统一复盘评分' : '教练复盘已关闭'}
             </span>
           </div>
         )}
@@ -811,6 +743,17 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       <TutorialDrawer
         open={tutorialOpen}
         onClose={() => setTutorialOpen(false)}
+      />
+
+      <SessionReviewModal
+        open={reviewOpen}
+        isCleared={isTableCleared}
+        isBusted={isHumanBusted}
+        handCount={view.handId}
+        netChips={humanNet}
+        decisions={sessionDecisions}
+        onClose={() => setReviewOpen(false)}
+        onRestart={() => resetTable(settings)}
       />
     </div>
   );
