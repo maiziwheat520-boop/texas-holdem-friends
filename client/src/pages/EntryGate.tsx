@@ -21,10 +21,9 @@ function tokenKeyForTable(tableCode: string): string {
   return `texas_table_token_${tableCode}`;
 }
 
-export function clearSavedTableToken(tableCode?: string) {
-  if (tableCode) {
-    localStorage.removeItem(tokenKeyForTable(tableCode));
-  }
+export function clearSavedTableToken(_tableCode?: string) {
+  // Keep per-table token so re-entering the same table seamlessly resumes identity;
+  // only clear LAST_TABLE_KEY so user stays on EntryGate to pick/switch tables.
   localStorage.removeItem(LAST_TABLE_KEY);
 }
 

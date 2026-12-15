@@ -248,6 +248,21 @@ export class RoomManager {
     const cleanName = nickname.trim().slice(0, 16);
     if (!cleanName) throw new Error('请输入昵称');
 
+    // If a member with the same nickname in this table is currently offline, let them seamlessly resume
+    const offlineSameName = Array.from(room.members.values()).find(
+      (m) => m.nickname === cleanName && m.socketId === null
+    );
+    if (offlineSameName) {
+      offlineSameName.socketId = socketId;
+      room.socketToPlayerId.set(socketId, offlineSameName.playerId);
+      this.socketToRoom.set(socketId, roomCode);
+      const seated = room.table.getPlayerById(offlineSameName.playerId);
+      if (seated) {
+        seated.connected = true;
+      }
+      return { room, member: offlineSameName };
+    }
+
     const playerId = this.generateId('p');
     const newToken = randomBytes(16).toString('hex');
     const member: RoomMember = {
@@ -541,6 +556,14 @@ export class RoomManager {
   }
 
   private beginHand(room: RoomSession): void {
+    // Auto-stand-up disconnected human players once the previous hand has finished
+    for (const p of room.table.getSeatedPlayers()) {
+      if (!room.bots.has(p.playerId) && !p.connected) {
+        room.table.standUp(p.playerId);
+        room.pendingRebuys.delete(p.playerId);
+      }
+    }
+
     // Auto-rebuy busted bots when starting a new hand if they stayed seated
     for (const p of room.table.getSeatedPlayers()) {
       if (room.bots.has(p.playerId) && p.stack <= 0) {
@@ -594,6 +617,14 @@ export class RoomManager {
       winners: room.table.lastWinners,
       participants,
     });
+
+    // Auto-stand-up any offline human players as soon as the hand finishes
+    for (const p of room.table.getSeatedPlayers()) {
+      if (!room.bots.has(p.playerId) && !p.connected) {
+        room.table.standUp(p.playerId);
+        room.pendingRebuys.delete(p.playerId);
+      }
+    }
   }
 
   private syncTimers(room: RoomSession): void {

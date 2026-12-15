@@ -179,4 +179,33 @@ describe('RoomManager multiplayer flow', () => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('auto-stands-up offline players before next hand and resumes same-nickname offline player without token', () => {
+    const mgr = new RoomManager(() => {}, null);
+    const { room, member: m1 } = mgr.enterFixedTable('s1', '老张', '666');
+    const { member: m2 } = mgr.enterFixedTable('s2', '阿强', '666');
+    mgr.enterFixedTable('s3', '小美', '666');
+    mgr.sitDown('s1', 0, 2000);
+    mgr.sitDown('s2', 1, 2000);
+    mgr.sitDown('s3', 2, 2000);
+
+    // m2 disconnects, then re-enters with same nickname & password without token -> resumes m2's identity & seat
+    mgr.handleDisconnect('s2');
+    const { member: resumed } = mgr.enterFixedTable('s2_rejoin', '阿强', '666');
+    expect(resumed.playerId).toBe(m2.playerId);
+    expect(room.table.getPlayerById(m2.playerId)!.connected).toBe(true);
+
+    // Play hand 1: m1 (Dealer) calls, then disconnects; m2 & s3 fold -> showdown -> offline m1 auto-stands-up
+    mgr.startHand('s1');
+    mgr.applyAction('s1', room.table.handId, room.table.actionSeq, 'call');
+    mgr.handleDisconnect('s1');
+    // Still seated mid-hand while offline
+    expect(room.table.getPlayerById(m1.playerId)).not.toBeNull();
+
+    mgr.applyAction('s2_rejoin', room.table.handId, room.table.actionSeq, 'fold');
+    mgr.applyAction('s3', room.table.handId, room.table.actionSeq, 'fold');
+    expect(room.table.street).toBe('showdown');
+    expect(room.table.getPlayerById(m1.playerId)).toBeNull();
+    expect(room.table.getPlayerById(m2.playerId)).not.toBeNull();
+  });
 });
