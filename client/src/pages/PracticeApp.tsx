@@ -423,14 +423,14 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <span className="hidden sm:inline font-bold text-emerald-400 tracking-tight text-sm sm:text-base">
+          <span className="hidden sm:inline font-bold text-emerald-400 tracking-tight text-base sm:text-lg">
             德州练习器
           </span>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <span className="text-xs sm:text-sm px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
             {alivePlayersCount}/{settings.playerCount}人 · Lv.{blindLevelIdx + 1} ({view.config.smallBlind}/{view.config.bigBlind}) · #{view.handId}
           </span>
           {(trainingStats.good > 0 || trainingStats.mistake > 0) && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-slate-800/80 border border-slate-700">
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs sm:text-sm px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-slate-700">
               <span className="text-emerald-400">+EV {trainingStats.good}</span>
               <span className="text-slate-600">/</span>
               <span className="text-rose-400">失误 {trainingStats.mistake}</span>
@@ -484,18 +484,18 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
       <main className="relative min-h-[412px] flex-1 flex items-center justify-center px-2 py-2">
         <div className="table-layout relative w-full max-w-4xl h-full max-h-[600px] flex items-center justify-center">
           <div className="w-[82%] h-[68%] rounded-[999px] bg-gradient-to-b from-emerald-800 to-emerald-950 border-[10px] border-amber-950/90 shadow-[inset_0_0_50px_rgba(0,0,0,0.6),0_15px_40px_rgba(0,0,0,0.7)] flex flex-col items-center justify-center gap-2 px-4">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/45 border border-amber-500/30 text-amber-300 text-xs sm:text-sm font-semibold">
-              <Coins className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-black/50 border border-amber-500/35 text-amber-300 text-sm sm:text-base font-bold">
+              <Coins className="w-4 h-4" />
               <span>底池: {view.totalPot}</span>
             </div>
 
             {actionFeed.length > 0 && view.street !== 'showdown' && (
-              <div className="table-feed text-[10px] text-emerald-200/80 bg-black/30 px-2.5 py-0.5 rounded-full truncate max-w-full">
+              <div className="table-feed text-xs text-emerald-200/85 bg-black/35 px-3 py-0.5 rounded-full truncate max-w-full">
                 {actionFeed.join('  →  ')}
               </div>
             )}
 
-            <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2">
+            <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2 min-h-[82px]">
               {Array.from({ length: 5 }).map((_, idx) => {
                 const card = view.communityCards[idx];
                 return card ? (
@@ -503,16 +503,16 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                 ) : (
                   <div
                     key={idx}
-                    className="w-12 h-[68px] rounded-lg border border-emerald-600/30 bg-emerald-950/35"
+                    className="w-13 h-[74px] sm:w-14 sm:h-20 rounded-lg border border-emerald-600/30 bg-emerald-950/35"
                   />
                 );
               })}
             </div>
 
             {view.street === 'showdown' && view.lastWinners.length > 0 && (
-              <div className="pot-winners mt-1 px-3 py-1 rounded-xl bg-black/65 border border-amber-400/40 text-center max-w-xs">
+              <div className="pot-winners mt-1 px-3.5 py-1.5 rounded-xl bg-black/70 border border-amber-400/45 text-center max-w-sm">
                 {view.lastWinners.map((pot, i) => (
-                  <div key={i} className="text-xs text-amber-200 leading-snug">
+                  <div key={i} className="text-xs sm:text-sm text-amber-200 leading-snug">
                     {pot.winners.map((w) => (
                       <span key={w.playerId} className="mx-1">
                         <strong className="text-amber-400">{w.nickname}</strong> 赢 {w.amountWon}
@@ -723,7 +723,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                       <button
                         key={preset.label}
                         onClick={() => setRaiseInput(preset.val)}
-                        className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200"
                       >
                         {preset.label}
                       </button>
@@ -738,7 +738,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                     onChange={(e) => setRaiseInput(Number(e.target.value))}
                     className="min-w-0 flex-1 accent-emerald-500"
                   />
-                  <span className="w-14 text-right text-xs font-bold text-amber-300">
+                  <span className="w-16 text-right text-sm sm:text-base font-bold text-amber-300">
                     {raiseInput}
                   </span>
                 </div>
@@ -748,7 +748,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                 <button
                   disabled={!legal.canFold}
                   onClick={() => handleHumanAction('fold')}
-                  className="py-3 rounded-xl font-bold text-sm bg-rose-900/70 hover:bg-rose-800 disabled:opacity-35 text-rose-100 border border-rose-700/60"
+                  className="py-3.5 rounded-xl font-bold text-base bg-rose-900/70 hover:bg-rose-800 disabled:opacity-35 text-rose-100 border border-rose-700/60"
                 >
                   弃牌
                 </button>
@@ -756,7 +756,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                 {legal.canCheck ? (
                   <button
                     onClick={() => handleHumanAction('check')}
-                    className="py-3 rounded-xl font-bold text-sm bg-sky-700 hover:bg-sky-600 text-white"
+                    className="py-3.5 rounded-xl font-bold text-base bg-sky-700 hover:bg-sky-600 text-white"
                   >
                     过牌
                   </button>
@@ -764,7 +764,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                   <button
                     disabled={!legal.canCall}
                     onClick={() => handleHumanAction('call')}
-                    className="py-3 rounded-xl font-bold text-sm bg-sky-700 hover:bg-sky-600 disabled:opacity-35 text-white"
+                    className="py-3.5 rounded-xl font-bold text-base bg-sky-700 hover:bg-sky-600 disabled:opacity-35 text-white"
                   >
                     跟注 {legal.callAmount}
                   </button>
@@ -779,7 +779,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                         handleHumanAction(legal.canBet ? 'bet' : 'raise', raiseInput);
                       }
                     }}
-                    className="py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white"
+                    className="py-3.5 rounded-xl font-bold text-base bg-emerald-600 hover:bg-emerald-500 text-white"
                   >
                     {raiseInput >= legal.maxBetOrRaiseTo
                       ? `All-in ${legal.maxBetOrRaiseTo}`
@@ -788,7 +788,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                 ) : (
                   <button
                     disabled
-                    className="py-3 rounded-xl font-bold text-sm bg-slate-800 text-slate-500 border border-slate-700"
+                    className="py-3.5 rounded-xl font-bold text-base bg-slate-800 text-slate-500 border border-slate-700"
                   >
                     不可加注
                   </button>
@@ -876,8 +876,8 @@ function SeatBadge({
         <div className={`seat-cards flex ${cardsToShow ? 'face-up' : 'face-down'} ${isHuman ? 'gap-1' : '-space-x-2'}`}>
           {cardsToShow ? (
             <>
-              <PlayingCard card={cardsToShow[0]} size={isHuman ? 'md' : 'xs'} highlight={isWinner} />
-              <PlayingCard card={cardsToShow[1]} size={isHuman ? 'md' : 'xs'} highlight={isWinner} />
+              <PlayingCard card={cardsToShow[0]} size={isHuman ? 'lg' : 'xs'} highlight={isWinner} />
+              <PlayingCard card={cardsToShow[1]} size={isHuman ? 'lg' : 'xs'} highlight={isWinner} />
             </>
           ) : (
             <>
@@ -889,7 +889,7 @@ function SeatBadge({
       )}
 
       <div
-        className={`relative w-full px-1 py-1 rounded-xl border text-center shadow-lg transition ${
+        className={`relative w-full min-w-[104px] sm:min-w-[132px] px-2.5 py-1.5 rounded-xl border text-center shadow-lg transition ${
           isFolded
             ? 'bg-slate-900/70 border-slate-800'
             : isWinner
@@ -899,19 +899,19 @@ function SeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
-        <div className={`flex items-center justify-center gap-1 text-[11px] font-semibold leading-tight ${isFolded ? 'text-slate-400' : 'text-slate-100'}`}>
-          {pro && <span style={{ backgroundColor: pro.themeColor }} className="rounded px-1 text-[10px] font-black leading-4 text-white">{pro.badge}</span>}
+        <div className={`flex items-center justify-center gap-1 text-xs sm:text-sm font-semibold leading-tight ${isFolded ? 'text-slate-400' : 'text-slate-100'}`}>
+          {pro && <span style={{ backgroundColor: pro.themeColor }} className="rounded px-1 text-[11px] font-black leading-4 text-white">{pro.badge}</span>}
           <span className="truncate">{player.nickname}</span>
         </div>
-        <div className="text-[10px] leading-3 text-slate-300" title={pro?.tagline}>
+        <div className="text-xs leading-4 text-slate-300" title={pro?.tagline}>
           <span className="text-emerald-300">{positionTag}</span>
           {pro && <span> {styleLabels[pro.style]}<span className="hidden lg:inline"> · {pro.title}</span></span>}
         </div>
-        <div className="text-xs font-bold text-amber-300">
+        <div className="text-sm sm:text-base font-bold text-amber-300">
           {player.stack > 0 ? (
             <>
               {player.stack}{' '}
-              <span className="text-[10px] font-normal text-slate-400">
+              <span className="text-xs font-normal text-slate-400">
                 ({Math.round(player.stack / Math.max(1, bigBlind))}BB)
               </span>
             </>
@@ -943,7 +943,7 @@ function SeatBadge({
       </div>
 
       {(!cardsToShow || isHuman) && (player.betThisStreet > 0 || player.lastAction) && (
-        <div className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[10px] font-medium text-slate-200 whitespace-nowrap">
+        <div className="px-2.5 py-0.5 rounded-full bg-black/75 border border-slate-700 text-xs font-medium text-slate-100 whitespace-nowrap">
           {player.lastAction ? ACTION_LABEL[player.lastAction] : ''}
           {player.betThisStreet > 0 ? ` ${player.betThisStreet}` : ''}
         </div>

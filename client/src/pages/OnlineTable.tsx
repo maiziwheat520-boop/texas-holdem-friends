@@ -216,8 +216,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-2">
-          <span className="font-bold text-emerald-400 text-sm sm:text-base">朋友德州局</span>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <span className="font-bold text-emerald-400 text-base sm:text-lg">朋友德州局</span>
+          <span className="text-xs sm:text-sm px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
             {view.config.smallBlind}/{view.config.bigBlind} · #{view.handId}
           </span>
           {view.isPaused && (
@@ -294,12 +294,12 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
       <main className="relative min-h-[412px] flex-1 flex items-center justify-center px-2 py-2">
         <div className="table-layout relative w-full max-w-4xl h-full max-h-[600px] flex items-center justify-center">
           <div className="w-[82%] h-[68%] rounded-[999px] bg-gradient-to-b from-emerald-800 to-emerald-950 border-[10px] border-amber-950/90 shadow-[inset_0_0_50px_rgba(0,0,0,0.6),0_15px_40px_rgba(0,0,0,0.7)] flex flex-col items-center justify-center gap-2 px-4">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/45 border border-amber-500/30 text-amber-300 text-xs sm:text-sm font-semibold">
-              <Coins className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-black/50 border border-amber-500/35 text-amber-300 text-sm sm:text-base font-bold">
+              <Coins className="w-4 h-4" />
               <span>底池: {view.totalPot}</span>
             </div>
 
-            <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2">
+            <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2 min-h-[82px]">
               {Array.from({ length: 5 }).map((_, idx) => {
                 const card = view.communityCards[idx];
                 return card ? (
@@ -307,16 +307,16 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 ) : (
                   <div
                     key={idx}
-                    className="w-12 h-[68px] rounded-lg border border-emerald-600/30 bg-emerald-950/35"
+                    className="w-13 h-[74px] sm:w-14 sm:h-20 rounded-lg border border-emerald-600/30 bg-emerald-950/35"
                   />
                 );
               })}
             </div>
 
             {view.street === 'showdown' && view.lastWinners.length > 0 && (
-              <div className="pot-winners mt-1 px-3 py-1 rounded-xl bg-black/65 border border-amber-400/40 text-center max-w-xs">
+              <div className="pot-winners mt-1 px-3.5 py-1.5 rounded-xl bg-black/70 border border-amber-400/45 text-center max-w-sm">
                 {view.lastWinners.map((pot, i) => (
-                  <div key={i} className="text-xs text-amber-200 leading-snug">
+                  <div key={i} className="text-xs sm:text-sm text-amber-200 leading-snug">
                     {pot.winners.map((w) => (
                       <span key={w.playerId} className="mx-1">
                         <strong className="text-amber-400">{w.nickname}</strong> 赢 {w.amountWon}
@@ -446,7 +446,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                       <button
                         key={preset.label}
                         onClick={() => setRaiseInput(preset.val)}
-                        className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200"
                       >
                         {preset.label}
                       </button>
@@ -461,7 +461,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                     onChange={(e) => setRaiseInput(Number(e.target.value))}
                     className="min-w-0 flex-1 accent-emerald-500"
                   />
-                  <span className="w-14 text-right text-xs font-bold text-amber-300">
+                  <span className="w-16 text-right text-sm sm:text-base font-bold text-amber-300">
                     {raiseInput}
                   </span>
                 </div>
@@ -471,7 +471,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 <button
                   disabled={!legal.canFold}
                   onClick={() => handleAction('fold')}
-                  className="py-3 rounded-xl font-bold text-sm bg-rose-900/70 hover:bg-rose-800 disabled:opacity-35 text-rose-100 border border-rose-700/60"
+                  className="py-3.5 rounded-xl font-bold text-base bg-rose-900/70 hover:bg-rose-800 disabled:opacity-35 text-rose-100 border border-rose-700/60"
                 >
                   弃牌
                 </button>
@@ -479,7 +479,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 {legal.canCheck ? (
                   <button
                     onClick={() => handleAction('check')}
-                    className="py-3 rounded-xl font-bold text-sm bg-sky-700 hover:bg-sky-600 text-white"
+                    className="py-3.5 rounded-xl font-bold text-base bg-sky-700 hover:bg-sky-600 text-white"
                   >
                     过牌
                   </button>
@@ -487,7 +487,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                   <button
                     disabled={!legal.canCall}
                     onClick={() => handleAction('call')}
-                    className="py-3 rounded-xl font-bold text-sm bg-sky-700 hover:bg-sky-600 disabled:opacity-35 text-white"
+                    className="py-3.5 rounded-xl font-bold text-base bg-sky-700 hover:bg-sky-600 disabled:opacity-35 text-white"
                   >
                     跟注 {legal.callAmount}
                   </button>
@@ -499,7 +499,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                       if (raiseInput >= legal.maxBetOrRaiseTo) handleAction('allin');
                       else handleAction(legal.canBet ? 'bet' : 'raise', raiseInput);
                     }}
-                    className="py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white"
+                    className="py-3.5 rounded-xl font-bold text-base bg-emerald-600 hover:bg-emerald-500 text-white"
                   >
                     {raiseInput >= legal.maxBetOrRaiseTo
                       ? `All-in ${legal.maxBetOrRaiseTo}`
@@ -508,7 +508,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 ) : (
                   <button
                     disabled
-                    className="py-3 rounded-xl font-bold text-sm bg-slate-800 text-slate-500 border border-slate-700"
+                    className="py-3.5 rounded-xl font-bold text-base bg-slate-800 text-slate-500 border border-slate-700"
                   >
                     不可加注
                   </button>
@@ -796,8 +796,8 @@ function OnlineSeatBadge({
         <div className={`seat-cards flex ${cardsToShow ? 'face-up' : 'face-down'} ${isSelf ? 'gap-1' : '-space-x-2'}`}>
           {cardsToShow ? (
             <>
-              <PlayingCard card={cardsToShow[0]} size={isSelf ? 'md' : 'xs'} highlight={isWinner} />
-              <PlayingCard card={cardsToShow[1]} size={isSelf ? 'md' : 'xs'} highlight={isWinner} />
+              <PlayingCard card={cardsToShow[0]} size={isSelf ? 'lg' : 'xs'} highlight={isWinner} />
+              <PlayingCard card={cardsToShow[1]} size={isSelf ? 'lg' : 'xs'} highlight={isWinner} />
             </>
           ) : (
             <>
@@ -809,7 +809,7 @@ function OnlineSeatBadge({
       )}
 
       <div
-        className={`relative w-full px-1 py-1 rounded-xl border text-center shadow-lg transition ${
+        className={`relative w-full min-w-[104px] sm:min-w-[132px] px-2.5 py-1.5 rounded-xl border text-center shadow-lg transition ${
           isFolded
             ? 'bg-slate-900/70 border-slate-800'
             : isWinner
@@ -819,15 +819,15 @@ function OnlineSeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
-        <div className="text-[11px] font-semibold text-slate-200 truncate max-w-[104px] mx-auto">
+        <div className="text-xs sm:text-sm font-semibold text-slate-100 truncate max-w-[116px] mx-auto">
           {player.nickname}
-          {!player.connected && <span className="ml-1 text-[9px] text-rose-400">(离线)</span>}
+          {!player.connected && <span className="ml-1 text-[10px] text-rose-400">(离线)</span>}
         </div>
-        <div className="text-xs font-bold text-amber-300">
+        <div className="text-sm sm:text-base font-bold text-amber-300">
           {player.stack > 0 ? (
             <>
               {player.stack}{' '}
-              <span className="text-[10px] font-normal text-slate-400">
+              <span className="text-xs font-normal text-slate-400">
                 ({Math.round(player.stack / Math.max(1, bigBlind))}BB)
               </span>
             </>
@@ -859,7 +859,7 @@ function OnlineSeatBadge({
       </div>
 
       {(!cardsToShow || isSelf) && (player.betThisStreet > 0 || player.lastAction || turnSecondsLeft !== null) && (
-        <div className="px-2 py-0.5 rounded-full bg-black/70 border border-slate-700 text-[10px] font-medium text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+        <div className="px-2.5 py-0.5 rounded-full bg-black/75 border border-slate-700 text-xs font-medium text-slate-100 whitespace-nowrap flex items-center gap-1.5">
           {(player.betThisStreet > 0 || player.lastAction) && (
             <span>
               {player.lastAction ? ACTION_LABEL[player.lastAction] : ''}

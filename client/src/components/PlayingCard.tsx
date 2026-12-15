@@ -22,10 +22,10 @@ interface PlayingCardProps {
 }
 
 const SIZE_CLASS = {
-  xs: 'w-7 h-10 text-xs rounded',
-  sm: 'w-9 h-12 text-xs rounded-md',
-  md: 'w-12 h-[68px] text-base rounded-lg',
-  lg: 'w-14 h-20 text-lg rounded-lg',
+  xs: 'w-8 h-11 text-sm rounded',
+  sm: 'w-10 h-14 text-base rounded-md',
+  md: 'w-13 h-[74px] sm:w-14 sm:h-20 text-lg sm:text-xl rounded-lg',
+  lg: 'w-14 h-20 sm:w-16 sm:h-[90px] text-xl sm:text-2xl rounded-lg',
 };
 
 export function PlayingCard({ card, faceDown = false, size = 'md', highlight = false }: PlayingCardProps) {
