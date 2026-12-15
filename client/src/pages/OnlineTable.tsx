@@ -231,6 +231,22 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {isHost && (
+            <button
+              onClick={() =>
+                getSocket().emit('add_bot', (res) => {
+                  if (!res.ok) showError(res.error || '添加电脑失败');
+                })
+              }
+              title="添加 AI 电脑入座"
+              className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span className="sm:hidden">+AI</span>
+              <span className="hidden sm:inline">+ 加电脑</span>
+            </button>
+          )}
+
           {myPlayer && (
             <button
               onClick={() => {
@@ -402,17 +418,30 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 站起离座
               </button>
               {isHost ? (
-                <button
-                  onClick={() =>
-                    getSocket().emit('start_hand', (res) => {
-                      if (!res.ok) showError(res.error || '无法开始');
-                    })
-                  }
-                  className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>{view.street === 'waiting' ? '开始发牌' : '立即开始下一手'}</span>
-                </button>
+                <>
+                  <button
+                    onClick={() =>
+                      getSocket().emit('add_bot', (res) => {
+                        if (!res.ok) showError(res.error || '添加电脑失败');
+                      })
+                    }
+                    className="px-3.5 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0"
+                  >
+                    <Bot className="w-4 h-4" />
+                    <span>+ 加电脑</span>
+                  </button>
+                  <button
+                    onClick={() =>
+                      getSocket().emit('start_hand', (res) => {
+                        if (!res.ok) showError(res.error || '无法开始');
+                      })
+                    }
+                    className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>{view.street === 'waiting' ? '开始发牌' : '立即开始下一手'}</span>
+                  </button>
+                </>
               ) : (
                 <div className="flex-1 py-3 text-center text-xs text-slate-400">
                   {view.players.filter((p) => p.stack > 0).length < 2
