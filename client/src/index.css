@@ -19,6 +19,53 @@ body,
   width: var(--seat-width);
 }
 
+/* Use the name strip on compact seats, keeping cards, chips and actions in place. */
+.seat-chat-bubble {
+  position: absolute;
+  top: 2px;
+  inset-inline: 1px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #e0f2fe;
+  color: #0c4a6e;
+  box-shadow: 0 2px 8px #0005;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 21px;
+  pointer-events: none;
+  animation: seat-chat-fade 4.5s ease-out forwards;
+}
+
+.seat-chat-bubble::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 100%;
+  border: 4px solid transparent;
+  border-top-color: #e0f2fe;
+  border-left-color: #e0f2fe;
+}
+
+@container (min-width: 660px) {
+  .table-seat[data-anchor="100%"] .seat-chat-bubble,
+  .table-seat[data-anchor="0%"] .seat-chat-bubble {
+    inset-inline: calc(100% + 10px) auto;
+    width: max-content;
+    max-width: 128px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+
+  .table-seat[data-anchor="0%"][data-side="left"] .seat-chat-bubble {
+    inset-inline: auto calc(100% + 10px);
+  }
+}
+
+@keyframes seat-chat-fade {
+  0%, 90% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 .table-layout .pot-winners {
   max-height: 15cqh;
   overflow-y: auto;

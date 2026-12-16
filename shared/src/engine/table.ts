@@ -39,6 +39,27 @@ export interface InternalPlayer {
   lastActionAmount?: number;
 }
 
+export function getRebuyRules(config: RoomConfig, player: Pick<PublicPlayerView, 'stack' | 'status'>, street: Street) {
+  const maxAllowed = Math.max(0, config.maxBuyIn - player.stack);
+  const minRebuy = Math.min(config.minBuyIn, maxAllowed);
+  const active = street !== 'waiting' && street !== 'showdown' &&
+    (player.status === 'playing' || player.status === 'allin');
+  const blockedReason = maxAllowed <= 0
+    ? `当前筹码已达桌面上限 ${config.maxBuyIn}，无需补码`
+    : active ? '当前手牌尚未结束，请在摊牌或弃牌后再补码' : null;
+  return { minRebuy, maxAllowed, blockedReason };
+}
+
+export function rebuyAmountError(amount: number, rules: ReturnType<typeof getRebuyRules>): string | null {
+  const { minRebuy, maxAllowed, blockedReason } = rules;
+  if (blockedReason) return blockedReason;
+  return Number.isSafeInteger(amount) && amount > 0 && amount >= minRebuy && amount <= maxAllowed
+    ? null
+    : minRebuy === maxAllowed
+      ? `本次只能补 ${maxAllowed} 筹码至桌面上限`
+      : `补码金额必须是 ${minRebuy} 到 ${maxAllowed} 之间的整数`;
+}
+
 function secureRandomInt(maxExclusive: number): number {
   const arr = new Uint32Array(1);
   const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
@@ -201,13 +222,29 @@ export class PokerTable {
   addRebuy(playerId: string, amount: number): void {
     const player = this.getPlayerById(playerId);
     if (!player) throw new Error('玩家不在座位上');
-    if (amount <= 0) throw new Error('补码金额必须大于 0');
+    const error = rebuyAmountError(amount, getRebuyRules(this.config, player, this.street));
+    if (error) throw new Error(error);
 
     player.stack += amount;
     player.totalBuyIn += amount;
     const hist = this.historicalBuyIns.get(playerId);
     if (hist) {
       hist.totalBuyIn += amount;
+    }
+  }
+
+  showCards(playerId: string, handId: number): void {
+    if (this.handId !== handId || this.street !== 'showdown') {
+      throw new Error('只能在本手结束后、下一手开始前亮牌');
+    }
+    const player = this.getPlayerById(playerId);
+    if (!player?.holeCards) throw new Error('你在本手没有可亮的底牌');
+    if (player.revealedCards) throw new Error('底牌已公开');
+
+    player.revealedCards = player.holeCards;
+    for (const pot of this.lastWinners) {
+      const winner = pot.winners.find(w => w.playerId === playerId);
+      if (winner) winner.revealedCards = player.holeCards;
     }
   }
 
@@ -447,6 +484,7 @@ export class PokerTable {
         status: p.status,
         connected: p.connected,
         hasCards: p.holeCards !== null,
+        cardsPublic: p.revealedCards !== null,
         revealedCards: p.revealedCards ?? (isSelf ? p.holeCards : null),
         lastAction: p.lastAction,
         lastActionAmount: p.lastActionAmount,
@@ -489,7 +527,7 @@ export class PokerTable {
       mySeat: viewer?.seat ?? null,
       myHoleCards: viewer?.holeCards ? ([...viewer.holeCards] as [Card, Card]) : null,
       legalActions,
-      lastWinners: this.lastWinners,
+      lastWinners: structuredClone(this.lastWinners),
       ledger: this.getLedger(),
       pendingRebuys: [],
       isPaused: this.isPaused,

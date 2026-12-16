@@ -9,7 +9,6 @@ import {
   Pause,
   Play,
   Plus,
-  Send,
   Settings,
   Trophy,
   UserMinus,
@@ -29,6 +28,8 @@ import { SquidSettings } from '../components/SquidSettings';
 import { getSocket } from '../lib/socket';
 import { PlayingCard } from '../components/PlayingCard';
 import { LedgerModal } from '../components/LedgerModal';
+import { RebuyModal } from '../components/RebuyModal';
+import { ChatDrawer } from '../components/ChatDrawer';
 import { clearSavedTableToken, type TableSession } from './EntryGate';
 
 const ACTION_LABEL: Record<ActionType, string> = {
@@ -55,13 +56,11 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
   const [buyInSeat, setBuyInSeat] = useState<number | null>(null);
   const [buyInAmount, setBuyInAmount] = useState(2000);
   const [rebuyOpen, setRebuyOpen] = useState(false);
-  const [rebuyAmount, setRebuyAmount] = useState(2000);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
   const [squidError, setSquidError] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<(ChatMessage & { expiresAt: number })[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
 
   useEffect(() => {
@@ -75,14 +74,6 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
       setBuyInAmount((prev) =>
         prev < next.config.minBuyIn || prev > next.config.maxBuyIn ? next.config.defaultBuyIn : prev
       );
-    };
-
-    const onChat = (msg: ChatMessage) => {
-      setMessages((prev) => [...prev.slice(-49), msg]);
-      setChatOpen((isOpen) => {
-        if (!isOpen) setUnreadChat((u) => u + 1);
-        return isOpen;
-      });
     };
 
     const onKicked = (reason: string) => {
@@ -105,19 +96,29 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
     };
 
     socket.on('table_state', onState);
-    socket.on('chat_message', onChat);
     socket.on('room_kicked', onKicked);
     socket.on('connect', onConnect);
 
     return () => {
       socket.off('table_state', onState);
-      socket.off('chat_message', onChat);
       socket.off('room_kicked', onKicked);
       socket.off('connect', onConnect);
     };
   }, [session.nickname, session.playerToken, onLeave]);
 
-  // Countdown tick for turn timer
+  useEffect(() => {
+    const socket = getSocket();
+    const onChat = (msg: ChatMessage) => {
+      // Time bubbles locally so a difference between client and server clocks doesn't affect them.
+      const received = { ...msg, expiresAt: Date.now() + 4500 };
+      setMessages(prev => [...prev.slice(-49), received]);
+      if (!chatOpen && msg.playerId !== session.playerId) setUnreadChat(n => n + 1);
+    };
+    socket.on('chat_message', onChat);
+    return () => { socket.off('chat_message', onChat); };
+  }, [chatOpen, session.playerId]);
+
+  // Countdown tick for turn timer and chat bubble expiry
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(timer);
@@ -158,21 +159,6 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
         if (!res.ok) showError(res.error || '操作失败');
       }
     );
-  };
-
-  const handleRequestRebuy = () => {
-    getSocket().emit('request_rebuy', { amount: rebuyAmount }, (res) => {
-      if (!res.ok) showError(res.error || '补码失败');
-      else setRebuyOpen(false);
-    });
-  };
-
-  const handleSendChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = chatInput.trim();
-    if (!text) return;
-    getSocket().emit('send_chat', { text });
-    setChatInput('');
   };
 
   const handleExit = () => {
@@ -220,7 +206,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
   return (
     <div className="h-dvh flex flex-col bg-slate-950 text-slate-100 overflow-y-auto">
       {/* Top Bar */}
-      <header className="shrink-0 flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
+      <header className="shrink-0 flex flex-wrap gap-y-1 items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-2">
           <span className="font-bold text-emerald-400 text-base sm:text-lg">
             朋友德州 · {view.roomCode}号桌
@@ -235,7 +221,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {isHost && (
             <>
               <button
@@ -266,10 +252,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
           {myPlayer && (
             <button
-              onClick={() => {
-                setRebuyAmount(view.config.defaultBuyIn);
-                setRebuyOpen(true);
-              }}
+              onClick={() => setRebuyOpen(true)}
               className="px-2.5 py-1.5 rounded-lg bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 text-xs font-medium flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -286,6 +269,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
           </button>
 
           <button
+            aria-label="聊天和表情"
+            aria-expanded={chatOpen}
             onClick={() => {
               setChatOpen(true);
               setUnreadChat(0);
@@ -293,9 +278,10 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             className="relative p-2 rounded-lg bg-slate-800 border border-slate-700 text-sky-300 flex items-center gap-1 text-xs"
           >
             <MessageSquare className="w-4 h-4" />
+            <span className="hidden sm:inline">聊天 / 表情</span>
             {unreadChat > 0 && (
               <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
-                {unreadChat}
+                {unreadChat > 99 ? '99+' : unreadChat}
               </span>
             )}
           </button>
@@ -394,8 +380,10 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               <OnlineSeatBadge
                 key={player.playerId}
                 player={player}
+                bubble={messages.filter(m => m.playerId === player.playerId && m.expiresAt > nowMs).at(-1)}
                 squid={view.squid}
                 pos={pos}
+                side={visualIdx <= maxSeats / 2 ? 'left' : 'right'}
                 isSelf={player.playerId === view.myPlayerId}
                 isTurn={isTurn}
                 turnSecondsLeft={isTurn ? turnSecondsLeft : null}
@@ -430,6 +418,23 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
       {/* Bottom Action Dock */}
       <footer className="shrink-0 bg-slate-900/95 border-t border-slate-800 px-3 py-2.5">
         <div className="max-w-2xl mx-auto">
+          {view.street === 'showdown' && view.myHoleCards && myPlayer && !myPlayer.cardsPublic && (
+            <div className="mb-2 flex items-center justify-center gap-3">
+              <div className="flex gap-1">
+                {view.myHoleCards.map(card => <PlayingCard key={card} card={card} size="xs" />)}
+              </div>
+              <span className="text-xs text-slate-300">仅自己可见</span>
+              <button
+                type="button"
+                onClick={() => getSocket().emit('show_cards', { handId: view.handId }, (res) => {
+                  if (!res.ok) showError(res.error || '亮牌失败');
+                })}
+                className="rounded-xl bg-amber-400 hover:bg-amber-300 px-5 py-3 text-sm font-bold text-slate-950"
+              >
+                亮牌
+              </button>
+            </div>
+          )}
           {view.mySeat === null ? (
             <div className="py-2 text-center text-xs text-slate-400">
               点击桌边任意 <span className="text-emerald-300 font-semibold">+ 坐下</span> 空位加入牌局
@@ -618,34 +623,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
         </div>
       )}
 
-      {/* Rebuy Modal */}
-      {rebuyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-xs rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-white">自助补码</span>
-              <button onClick={() => setRebuyOpen(false)} className="text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="text-center text-2xl font-black text-amber-300">{rebuyAmount}</div>
-            <input
-              type="range"
-              min={view.config.minBuyIn}
-              max={view.config.maxBuyIn}
-              step={view.config.bigBlind * 5}
-              value={rebuyAmount}
-              onChange={(e) => setRebuyAmount(Number(e.target.value))}
-              className="w-full accent-emerald-500"
-            />
-            <button
-              onClick={handleRequestRebuy}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
-            >
-              确认补码
-            </button>
-          </div>
-        </div>
+      {rebuyOpen && myPlayer && (
+        <RebuyModal player={myPlayer} config={view.config} street={view.street} onClose={() => setRebuyOpen(false)} />
       )}
 
       {/* Host Controls Modal */}
@@ -805,46 +784,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
         </div>
       )}
 
-      {/* Chat Drawer */}
       {chatOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-xs h-full bg-slate-900 border-l border-slate-800 flex flex-col">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-              <span className="font-bold text-sm text-white">牌桌聊天</span>
-              <button onClick={() => setChatOpen(false)} className="text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
-              {messages.length === 0 ? (
-                <div className="text-slate-500 text-center py-6">暂无消息</div>
-              ) : (
-                messages.map((m) => (
-                  <div key={m.id} className="bg-slate-800/70 rounded-xl px-3 py-2">
-                    <span className="font-bold text-emerald-300 mr-1.5">{m.nickname}:</span>
-                    <span className="text-slate-200 break-words">{m.text}</span>
-                  </div>
-                ))
-              )}
-            </div>
-            <form onSubmit={handleSendChat} className="p-3 border-t border-slate-800 flex gap-2">
-              <input
-                type="text"
-                maxLength={120}
-                placeholder="说点什么…"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
-              />
-              <button
-                type="submit"
-                className="p-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        </div>
+        <ChatDrawer messages={messages} canSend={!!myPlayer?.connected} onClose={() => setChatOpen(false)} />
       )}
 
       <LedgerModal
@@ -866,6 +807,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
 function OnlineSeatBadge({
   player,
+  bubble,
+  side,
   squid,
   pos,
   isSelf,
@@ -879,6 +822,8 @@ function OnlineSeatBadge({
   onRemoveBot,
 }: {
   player: PublicPlayerView;
+  bubble?: ChatMessage;
+  side: 'left' | 'right';
   squid: TableStateView['squid'];
   pos: { top: string; left: string };
   isSelf: boolean;
@@ -898,9 +843,10 @@ function OnlineSeatBadge({
     <div
       style={pos}
       data-anchor={pos.top}
+      data-side={side}
       className="table-seat absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 z-10"
     >
-      {player.hasCards && !isFolded && (
+      {player.hasCards && (!isFolded || player.cardsPublic) && (
         <div className={`seat-cards flex ${cardsToShow ? 'face-up' : 'face-down'} ${isSelf ? 'gap-1' : '-space-x-2'}`}>
           {cardsToShow ? (
             <>
@@ -927,6 +873,11 @@ function OnlineSeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
+        {bubble && (
+          <div key={bubble.id} className="seat-chat-bubble" role="status" aria-label={player.nickname}>
+            <span className="block truncate">{bubble.text}</span>
+          </div>
+        )}
         {onRemoveBot && (
           <button
             type="button"

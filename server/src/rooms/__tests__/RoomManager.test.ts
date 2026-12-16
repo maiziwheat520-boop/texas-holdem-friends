@@ -60,7 +60,187 @@ describe('RoomManager multiplayer flow', () => {
     }
   });
 
-  it('supports room creation, password check, seating, token reconnect, and rebuy approval', () => {
+  it('validates integer rebuys against the live gap and minimum without changing net', () => {
+    const broadcast = vi.fn();
+    const mgr = new RoomManager(broadcast, null);
+    const { room } = mgr.createRoom('h', 'Host', undefined, { maxBuyIn: 2500 });
+    mgr.sitDown('h', 0);
+    broadcast.mockClear();
+    for (const invalid of [0, -1, 1, 199, 200.5, NaN, Infinity, 501, '250', null]) {
+      expect(() => mgr.requestRebuy('h', invalid as number)).toThrow('200 到 500 之间的整数');
+    }
+    expect(broadcast).not.toHaveBeenCalled();
+    mgr.requestRebuy('h', 200);
+    expect(() => mgr.requestRebuy('h', 301)).toThrow('200 到 300');
+    mgr.requestRebuy('h', 300);
+    expect(() => mgr.requestRebuy('h', 200)).toThrow('当前筹码已达桌面上限 2500，无需补码');
+    expect(broadcast).toHaveBeenCalledTimes(2);
+    expect(room.table.getLedger()[0]).toMatchObject({ currentStack: 2500, totalBuyIn: 2500, net: 0 });
+  });
+
+  it('allows only an exact top-up when the gap is below the minimum', () => {
+    const mgr = new RoomManager(vi.fn(), null);
+    const { room } = mgr.createRoom('h', 'Host', undefined, { minBuyIn: 350, maxBuyIn: 2500 });
+    mgr.sitDown('h', 0);
+    mgr.requestRebuy('h', 363);
+    for (const invalid of [1, 136, 138, 350]) {
+      expect(() => mgr.requestRebuy('h', invalid)).toThrow('只能补 137');
+    }
+    mgr.requestRebuy('h', 137);
+    expect(room.table.getLedger()[0]).toMatchObject({ currentStack: 2500, totalBuyIn: 2500, net: 0 });
+  });
+
+  it('blocks all-in rebuys, allows waiting seats and preserves winnings over the cap', () => {
+    vi.useFakeTimers();
+    try {
+      const mgr = new RoomManager(vi.fn(), null);
+      const { room, member } = mgr.createRoom('h', 'Host', undefined, { maxBuyIn: 2000 });
+      mgr.joinRoom('g', room.roomCode, 'Guest');
+      mgr.joinRoom('w', room.roomCode, 'Waiting');
+      mgr.sitDown('h', 0);
+      mgr.sitDown('g', 1);
+      mgr.startHand('h');
+      mgr.applyAction('h', 1, 0, 'allin');
+      expect(() => mgr.requestRebuy('h', 200)).toThrow('当前手牌尚未结束');
+      mgr.sitDown('w', 2, 1000);
+      mgr.requestRebuy('w', 500);
+      mgr.applyAction('g', 1, 1, 'fold');
+      expect(() => mgr.requestRebuy('h', 200)).toThrow('已达桌面上限');
+      expect(room.table.getPlayerById(member.playerId)?.stack).toBe(2020);
+      mgr.requestRebuy('g', 20);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('allows a rebuy after folding and excludes it from the profit recorded at settlement', () => {
+    vi.useFakeTimers();
+    try {
+      const mgr = new RoomManager(vi.fn(), null);
+      const { room, member } = mgr.createRoom('h', 'Host');
+      mgr.joinRoom('s', room.roomCode, 'Small');
+      mgr.joinRoom('b', room.roomCode, 'Big');
+      ['h', 's', 'b'].forEach((id, i) => mgr.sitDown(id, i));
+      mgr.startHand('h');
+      expect(() => mgr.requestRebuy('s', 255)).toThrow('当前手牌尚未结束');
+      mgr.applyAction('h', 1, 0, 'call');
+      mgr.applyAction('s', 1, 1, 'fold');
+      mgr.requestRebuy('s', 255);
+      mgr.applyAction('b', 1, 2, 'fold');
+      const view = mgr.buildPlayerView(room, member.playerId);
+      expect(view.ledger.find(p => p.nickname === 'Small')).toMatchObject({
+        currentStack: 2245, totalBuyIn: 2255, net: -10,
+      });
+      expect(view.history?.players.find(p => p.nickname === 'Small')?.totalNet).toBe(-10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('broadcasts trimmed chat only for connected seats using the server-side identity', () => {
+    const chat = vi.fn();
+    const mgr = new RoomManager(vi.fn(), null, chat);
+    const { room, member } = mgr.createRoom('h', 'Host');
+    expect(() => mgr.sendChat('h', '旁观')).toThrow('请先入座');
+    mgr.sitDown('h', 0);
+    mgr.sendChat('h', '  😄 得意  ');
+    expect(chat).toHaveBeenCalledWith(room.roomCode, {
+      id: expect.any(String), timestamp: expect.any(Number),
+      playerId: member.playerId, nickname: 'Host', text: '😄 得意',
+    });
+    mgr.handleDisconnect('h');
+    expect(() => mgr.sendChat('h', '离线')).toThrow('连接已断开');
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects malformed, empty and overlong text without consuming the chat cooldown', () => {
+    const chat = vi.fn();
+    const mgr = new RoomManager(vi.fn(), null, chat);
+    mgr.createRoom('h', 'Host');
+    mgr.sitDown('h', 0);
+    for (const text of ['', '  \n ', null, 123, {}]) {
+      expect(() => mgr.sendChat('h', text)).toThrow('消息不能为空');
+    }
+    expect(() => mgr.sendChat('h', '鱼'.repeat(81))).toThrow('80 个字符');
+    expect(chat).not.toHaveBeenCalled();
+    const text = '🐟'.repeat(80);
+    mgr.sendChat('h', ' ' + text + ' ');
+    expect(chat.mock.calls[0][1].text).toBe(text);
+  });
+
+  it('rate limits each player independently for 800ms even across reconnects', () => {
+    vi.useFakeTimers();
+    try {
+      const chat = vi.fn();
+      const mgr = new RoomManager(vi.fn(), null, chat);
+      const { room } = mgr.createRoom('h', 'Host');
+      mgr.joinRoom('g', room.roomCode, 'Guest');
+      mgr.sitDown('h', 0);
+      mgr.sitDown('g', 1);
+      mgr.sendChat('h', '老板大气');
+      mgr.sendChat('g', '🍻 干杯');
+      mgr.handleDisconnect('h');
+      mgr.joinRoom('new', room.roomCode, 'Host');
+      vi.advanceTimersByTime(799);
+      expect(() => mgr.sendChat('new', '再次发送')).toThrow('发送太快');
+      vi.advanceTimersByTime(1);
+      mgr.sendChat('new', '承让承让');
+      expect(chat.mock.calls.map(([, msg]) => msg.text)).toEqual(['老板大气', '🍻 干杯', '承让承让']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('broadcasts voluntary reveals after a fold win without resettling or delaying the next hand', () => {
+    vi.useFakeTimers();
+    try {
+      const broadcast = vi.fn();
+      const mgr = new RoomManager(broadcast, null);
+      const { room, member: host } = mgr.createRoom('h', 'Host');
+      const { member: guest } = mgr.joinRoom('g', room.roomCode, 'Guest');
+      const { member: observer } = mgr.joinRoom('o', room.roomCode, 'Observer');
+      const watch = () => mgr.buildPlayerView(room, observer.playerId);
+      mgr.sitDown('h', 0);
+      mgr.sitDown('g', 1);
+      expect(() => mgr.showCards('h', 0)).toThrow('本手结束后');
+      mgr.startHand('h');
+      expect(() => mgr.showCards('g', 1)).toThrow('本手结束后');
+      mgr.applyAction('h', 1, 0, 'fold');
+      const before = watch();
+      const hostView = mgr.buildPlayerView(room, host.playerId);
+      const guestView = mgr.buildPlayerView(room, guest.playerId);
+      expect(hostView.players[0]).toMatchObject({ cardsPublic: false, revealedCards: hostView.myHoleCards });
+      expect(before.players.map(p => p.revealedCards)).toEqual([null, null]);
+      broadcast.mockClear();
+      expect(() => mgr.showCards('o', 1)).toThrow('没有可亮的底牌');
+      vi.advanceTimersByTime(1000);
+      expect(mgr.showCards('g', 1).nickname).toBe('Guest');
+      expect(watch().players.map(p => p.revealedCards)).toEqual([null, guestView.myHoleCards]);
+      expect(watch().lastWinners[0].winners[0].revealedCards).toEqual(guestView.myHoleCards);
+      expect(before.lastWinners[0].winners[0].revealedCards).toBeUndefined();
+      expect(() => mgr.showCards('g', 1)).toThrow('底牌已公开');
+      mgr.showCards('h', 1);
+      expect(broadcast).toHaveBeenCalledTimes(2);
+      const after = watch();
+      expect(after.players.map(p => p.revealedCards)).toEqual([hostView.myHoleCards, guestView.myHoleCards]);
+      expect(after.players.every(p => p.cardsPublic)).toBe(true);
+      expect(after).toMatchObject({
+        pots: before.pots, ledger: before.ledger, history: before.history, squid: before.squid,
+        lastWinners: before.lastWinners, actionSeq: before.actionSeq,
+      });
+
+      vi.advanceTimersByTime(room.table.config.autoStartDelaySec * 1000 - 1000);
+      expect(watch()).toMatchObject({ handId: 2, street: 'preflop', lastWinners: [] });
+      expect(watch().players.every(p => !p.cardsPublic && !p.revealedCards)).toBe(true);
+      mgr.applyAction('g', 2, 0, 'fold');
+      expect(() => mgr.showCards('h', 1)).toThrow('本手结束后');
+      expect(watch().players.every(p => !p.cardsPublic && !p.revealedCards)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('supports room creation, password check, seating, token reconnect, and self-service rebuy', () => {
     const broadcastSpy = vi.fn();
     const mgr = new RoomManager(broadcastSpy);
 

@@ -34,7 +34,9 @@ function broadcastRoomState(room: RoomSession): void {
   }
 }
 
-const roomManager = new RoomManager(broadcastRoomState);
+const roomManager = new RoomManager(broadcastRoomState, undefined, (roomCode, message) => {
+  io.to(roomCode).emit('chat_message', message);
+});
 
 io.on('connection', (socket) => {
   socket.on('enter_table', (payload, ack) => {
@@ -137,9 +139,25 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('show_cards', (payload, ack) => {
+    try {
+      const { room, nickname } = roomManager.showCards(socket.id, payload?.handId);
+      io.to(room.roomCode).emit('chat_message', {
+        id: randomBytes(4).toString('hex'),
+        playerId: 'system',
+        nickname: '系统',
+        text: `${nickname} 主动亮出了底牌`,
+        timestamp: Date.now(),
+      });
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '亮牌失败' });
+    }
+  });
+
   socket.on('request_rebuy', (payload, ack) => {
     try {
-      roomManager.requestRebuy(socket.id, payload.amount);
+      roomManager.requestRebuy(socket.id, payload?.amount);
       ack?.({ ok: true });
     } catch (err) {
       ack?.({ ok: false, error: err instanceof Error ? err.message : '补码申请失败' });
@@ -226,21 +244,13 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('send_chat', (payload) => {
-    const ctx = roomManager.getContextBySocket(socket.id);
-    if (!ctx) return;
-    const text = payload.text.trim().slice(0, 120);
-    if (!text) return;
-    const member = ctx.room.members.get(ctx.playerId);
-    if (!member) return;
-
-    io.to(ctx.room.roomCode).emit('chat_message', {
-      id: randomBytes(4).toString('hex'),
-      playerId: member.playerId,
-      nickname: member.nickname,
-      text,
-      timestamp: Date.now(),
-    });
+  socket.on('send_chat', (payload, ack) => {
+    try {
+      roomManager.sendChat(socket.id, payload?.text);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '发送失败' });
+    }
   });
 
   socket.on('disconnect', () => {

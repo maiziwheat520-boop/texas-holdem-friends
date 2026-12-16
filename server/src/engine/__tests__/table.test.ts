@@ -176,6 +176,23 @@ describe('PokerTable state machine', () => {
     expect(() => table.applyAction('p0', 'raise', 100)).toThrow();
   });
 
+  it('only lets the folded seat reveal after an automatic showdown', () => {
+    const table = new PokerTable('SHOW', 'p0', DEFAULT_CONFIG);
+    for (let i = 0; i < 3; i++) table.sitDown('p' + i, 'Seat ' + i, i, 1000);
+    table.startHand();
+    table.applyAction('p0', 'fold');
+    table.applyAction('p1', 'allin');
+    table.applyAction('p2', 'call');
+    table.sitDown('late', 'Late', 3, 1000);
+    expect(table.getPlayerView('observer').players.map(p => p.cardsPublic)).toEqual([false, true, true, false]);
+    expect(() => table.showCards('p1', table.handId)).toThrow('底牌已公开');
+    expect(() => table.showCards('late', table.handId)).toThrow('没有可亮的底牌');
+    table.showCards('p0', table.handId);
+    expect(table.getPlayerView('p2').players[0]).toMatchObject({
+      status: 'folded', cardsPublic: true, revealedCards: table.getPlayerView('p0').myHoleCards,
+    });
+  });
+
   it('awards pot immediately without revealing hole cards when all others fold', () => {
     const table = new PokerTable('ROOM6', 'p0', DEFAULT_CONFIG);
     table.sitDown('p0', 'Alice', 0, 1000);

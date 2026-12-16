@@ -1,10 +1,12 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import {
+  CHAT_MAX_LENGTH,
   DEEPSTACK_PROS,
   decideBotAction,
   estimateBotThinkMs,
   getSeatPositionsMap,
   type ActionType,
+  type ChatMessage,
   type DeepStackPro,
   type RoomConfig,
   type SquidConfig,
@@ -29,6 +31,7 @@ export interface RoomMember {
   nickname: string;
   playerToken: string;
   socketId: string | null;
+  lastChatAt?: number;
 }
 
 export interface RoomSession {
@@ -48,6 +51,7 @@ export interface RoomSession {
 }
 
 const ROOM_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const CHAT_COOLDOWN_MS = 800;
 
 export class RoomManager {
   private rooms = new Map<string, RoomSession>();
@@ -57,7 +61,8 @@ export class RoomManager {
 
   constructor(
     onStateChanged: (room: RoomSession) => void,
-    historyFilePath?: string | null
+    historyFilePath?: string | null,
+    private readonly onChat: (roomCode: string, message: ChatMessage) => void = () => {}
   ) {
     this.onStateChanged = onStateChanged;
     this.historyStore = new HistoryStore(historyFilePath);
@@ -438,27 +443,48 @@ export class RoomManager {
     return room;
   }
 
+  sendChat(socketId: string, rawText: unknown): void {
+    const { room, playerId } = this.requireContext(socketId);
+    const member = room.members.get(playerId);
+    const player = room.table.getPlayerById(playerId);
+    if (!player?.connected || member?.socketId !== socketId) throw new Error('请先入座再发言');
+
+    const text = typeof rawText === 'string' ? rawText.trim() : '';
+    if (!text) throw new Error('消息不能为空');
+    if ([...text].length > CHAT_MAX_LENGTH) throw new Error(`消息不能超过 ${CHAT_MAX_LENGTH} 个字符`);
+    const timestamp = Date.now();
+    if (member.lastChatAt !== undefined && timestamp - member.lastChatAt < CHAT_COOLDOWN_MS) {
+      throw new Error('发送太快，请稍后再试');
+    }
+    member.lastChatAt = timestamp;
+    this.onChat(room.roomCode, {
+      id: randomBytes(8).toString('hex'), playerId, nickname: player.nickname, text, timestamp,
+    });
+  }
+
+  showCards(socketId: string, handId: number) {
+    const { room, playerId } = this.requireContext(socketId);
+    room.table.showCards(playerId, handId);
+    this.onStateChanged(room);
+    return { room, nickname: room.members.get(playerId)!.nickname };
+  }
+
   requestRebuy(socketId: string, amount: number): RoomSession {
-    const ctx = this.requireContext(socketId);
-    const { room, playerId } = ctx;
-    const seated = room.table.getPlayerById(playerId);
-    if (!seated) throw new Error('请先入座');
-    if (!Number.isInteger(amount) || amount <= 0 || amount > room.table.config.maxBuyIn) {
-      throw new Error(`补码金额须在 1 到 ${room.table.config.maxBuyIn} 之间`);
-    }
-
-    const inActiveHand =
-      room.table.street !== 'waiting' &&
-      room.table.street !== 'showdown' &&
-      (seated.status === 'playing' || seated.status === 'allin');
-    if (inActiveHand) {
-      throw new Error('当前手牌尚未结束，请在摊牌/弃牌后再补码');
-    }
-
-    room.table.addRebuy(playerId, amount);
-    this.scheduleAutoStartIfReady(room);
+    const { room, playerId } = this.requireContext(socketId);
+    this.applyRebuy(room, playerId, amount);
     this.onStateChanged(room);
     return room;
+  }
+
+  private applyRebuy(room: RoomSession, playerId: string, amount: number): void {
+    // The table validates the live stack and timing for both self-service and approvals.
+    room.table.addRebuy(playerId, amount);
+    // A folded player can rebuy before settlement. Exclude that deposit from hand profit.
+    const startStack = room.handStartStacks.get(playerId);
+    if (startStack !== undefined && room.table.street !== 'showdown' && room.table.street !== 'waiting') {
+      room.handStartStacks.set(playerId, startStack + amount);
+    }
+    this.scheduleAutoStartIfReady(room);
   }
 
   approveRebuy(socketId: string, targetPlayerId: string, approve: boolean): RoomSession {
@@ -470,12 +496,8 @@ export class RoomManager {
 
     const req = room.pendingRebuys.get(targetPlayerId);
     if (!req) throw new Error('补码申请不存在');
+    if (approve) this.applyRebuy(room, targetPlayerId, req.amount);
     room.pendingRebuys.delete(targetPlayerId);
-
-    if (approve) {
-      room.table.addRebuy(targetPlayerId, req.amount);
-      this.scheduleAutoStartIfReady(room);
-    }
     this.onStateChanged(room);
     return room;
   }

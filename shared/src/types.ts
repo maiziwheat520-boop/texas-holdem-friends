@@ -103,6 +103,8 @@ export interface PublicPlayerView {
   connected: boolean;
   isBot?: boolean;
   hasCards: boolean;
+  /** Unlike revealedCards, this excludes the owner's private view. */
+  cardsPublic: boolean;
   revealedCards: [Card, Card] | null;
   lastAction?: ActionType;
   lastActionAmount?: number;
@@ -170,6 +172,8 @@ export interface TableStateView {
   history?: RoomHistoryView;
 }
 
+export const CHAT_MAX_LENGTH = 80;
+
 export interface ChatMessage {
   id: string;
   playerId: string;
@@ -221,9 +225,14 @@ export interface ClientToServerEvents {
     ack?: (res: { ok: boolean; error?: string }) => void
   ) => void;
 
+  show_cards: (
+    payload: { handId: number },
+    ack?: (res: { ok: boolean; error?: string }) => void
+  ) => void;
+
   request_rebuy: (
     payload: { amount: number },
-    ack?: (res: { ok: boolean; error?: string }) => void
+    ack: (res: { ok: boolean; error?: string }) => void
   ) => void;
 
   approve_rebuy: (
@@ -255,7 +264,10 @@ export interface ClientToServerEvents {
 
   clear_history: (ack?: (res: { ok: boolean; error?: string }) => void) => void;
 
-  send_chat: (payload: { text: string }) => void;
+  send_chat: (
+    payload: { text: string },
+    ack: (res: { ok: boolean; error?: string }) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
