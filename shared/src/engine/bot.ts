@@ -223,6 +223,17 @@ export function pickBotChatter(
   return choices[Math.floor(Math.random() * choices.length)] ?? null;
 }
 
+export function getStackVpipAdjustment(stackBB: number, style: BotStyle): number {
+  if (stackBB < 15) return 0; // Preserve the short-stack push/fold strategy.
+  if (stackBB < 25) return -0.045;
+  if (stackBB < 40) return -0.02;
+  if (stackBB < 80) return 0;
+
+  const bonus = stackBB >= 180 ? 0.07 : stackBB >= 120 ? 0.045 : 0.02;
+  const factor = style === 'tight' ? 0.75 : style === 'tag' ? 1 : 1.15;
+  return bonus * factor;
+}
+
 /**
  * Upgraded position-, stack-, texture-, and aggressor-aware Bot AI decision maker.
  */
@@ -255,6 +266,7 @@ export function decideBotAction(params: SquidContext & {
 
   const r = Math.random();
   const stackBB = stack / Math.max(1, bigBlind);
+  const stackVpipAdj = getStackVpipAdjustment(stackBB, style);
 
   // Style modifiers (kept balanced so calling stations don't bust in 3 hands)
   const playerId = params.playerId ?? params.state?.myPlayerId;
@@ -262,14 +274,14 @@ export function decideBotAction(params: SquidContext & {
   const pressure = squidPressure(params);
   const drive = (pressure === 'bubble' ? 0.18 : pressure === 'double' ? 0.09 : 0) * (pro?.squidDrive ?? 1);
   const looseness = pro?.looseness ?? (style === 'lag' ? 0.06 : style === 'calling' ? 0.04 : style === 'tight' ? -0.07 : 0);
-  const aggression = (pro?.aggression ?? (style === 'lag' ? 0.16 : style === 'tag' ? 0.08 : style === 'calling' ? -0.18 : -0.04)) + drive;
+  const baseAggression = (pro?.aggression ?? (style === 'lag' ? 0.16 : style === 'tag' ? 0.08 : style === 'calling' ? -0.18 : -0.04)) + drive;
 
   // === PREFLOP STRATEGY ===
   if (street === 'preflop') {
     const base = preflopStrength(holeCards);
     const posBonus =
       position === 'BTN' ? 0.09 : position === 'CO' ? 0.05 : position === 'UTG' ? -0.06 : 0;
-    const eff = base + posBonus + looseness + drive;
+    const eff = base + posBonus + looseness + stackVpipAdj + drive;
     const facingRaise = currentBet > bigBlind;
     const callBB = legal.callAmount / Math.max(1, bigBlind);
 
@@ -307,10 +319,11 @@ export function decideBotAction(params: SquidContext & {
 
     if (!isFacing3BetOrMore) {
       // Facing Open Raise -> 3-Bet (Value: TT+/AQ+/KQs, Light Bluff: suited Ax / connectors)
-      const light3BetChance =
+      const baseLight3BetChance =
         style === 'lag' ? 0.30 : style === 'tag' ? 0.18 : style === 'calling' ? 0.06 : 0.02;
-      const isValue3Bet = eff >= 0.73 && r < (eff >= 0.88 ? 0.96 : 0.72 + aggression);
-      const isLight3Bet = eff >= 0.54 && eff < 0.73 && r < light3BetChance + drive * 1.5;
+      const light3BetChance = Math.max(0, baseLight3BetChance + (stackVpipAdj + drive) * 1.5);
+      const isValue3Bet = eff >= 0.73 && r < (eff >= 0.88 ? 0.96 : 0.72 + baseAggression);
+      const isLight3Bet = eff >= 0.54 && eff < 0.73 && r < light3BetChance;
 
       if ((isValue3Bet || isLight3Bet) && legal.canRaise) {
         const threeBet = clampAmount(
@@ -327,7 +340,7 @@ export function decideBotAction(params: SquidContext & {
     } else {
       // Facing 3-Bet -> 4-Bet (Value: QQ+/AK, Light 4-Bet Bluff with blockers)
       const light4BetChance = style === 'lag' ? 0.18 : style === 'tag' ? 0.10 : 0;
-      const isValue4Bet = eff >= 0.85 && r < (eff >= 0.92 ? 0.95 : 0.70 + aggression);
+      const isValue4Bet = eff >= 0.85 && r < (eff >= 0.92 ? 0.95 : 0.70 + baseAggression);
       const isLight4Bet = eff >= 0.72 && eff < 0.85 && r < light4BetChance;
 
       if ((isValue4Bet || isLight4Bet) && legal.canRaise) {
@@ -353,6 +366,7 @@ export function decideBotAction(params: SquidContext & {
   }
 
   // === POSTFLOP STRATEGY ===
+  const aggression = baseAggression + Math.max(0, stackVpipAdj) * 0.5;
   const hand = analyzePostflopStrength(holeCards, communityCards);
   const { strength, isMonster, isStrongDraw, canBluff, scareFactor, canStackOff } = hand;
   const effStrength = Math.max(0, Math.min(1, strength + looseness * 0.5));

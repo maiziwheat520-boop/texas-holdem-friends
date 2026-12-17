@@ -307,6 +307,8 @@ export function evaluateUserDecision(params: {
   if (analysis.estimatedEquityPct !== null) mathParts.push(`听牌命中率 ≈ ${analysis.estimatedEquityPct}%`);
   if (analysis.potOddsPct !== null) mathParts.push(`跟注门槛 ${analysis.potOddsPct}%`);
   const mathSummary = mathParts.length > 0 ? mathParts.join(' · ') : null;
+  const betOrRaise = action === 'bet' || action === 'raise';
+  const committing = action === 'allin' || (betOrRaise && amount === legal.maxBetOrRaiseTo);
 
   if (street === 'preflop') {
     const score = preflopStrength(holeCards);
@@ -320,14 +322,19 @@ export function evaluateUserDecision(params: {
         explanation: `${analysis.handNotation} 属于强起手牌，翻前弃牌会损失大量长期收益。`,
       };
     }
-    if (score < 0.45 && (action === 'raise' || action === 'bet' || action === 'allin') && analysis.position !== 'BTN') {
+    if (score < 0.45 && (betOrRaise || action === 'allin')) {
+      const canSteal = ['CO', 'BTN', 'SB'].includes(analysis.position) && !committing;
       return {
-        grade: 'mistake',
-        title: '范围过松：弱牌非最佳位加注',
+        grade: canSteal ? 'ok' : 'mistake',
+        title: canSteal ? '偷盲 / 诈唬加注' : committing ? '弱牌全下风险过高' : '范围过松：弱牌非最佳位加注',
         yourActionLabel,
         recommendedActionLabel: analysis.recommendedAction,
         mathSummary,
-        explanation: `在 ${analysis.position} 位用 ${analysis.handNotation} 主动加注容易在翻后陷入被动。`,
+        explanation: canSteal
+          ? `在 ${analysis.position} 位用 ${analysis.handNotation} 加注，像是在利用位置偷盲或轻度诈唬。留意对手的防守倾向，控制频率。`
+          : committing
+          ? `${analysis.handNotation} 牌力较弱，全下被跟注时往往落后，不宜冒险打光筹码。`
+          : `在 ${analysis.position} 位用 ${analysis.handNotation} 主动加注容易在翻后陷入被动。`,
       };
     }
     if (score < 0.45 && action === 'call' && (analysis.potOddsPct === null || analysis.potOddsPct >= 22)) {
@@ -393,18 +400,43 @@ export function evaluateUserDecision(params: {
   }
 
   const recommended = analysis.postflopAction;
-  const committing = action === 'allin' ||
-    ((action === 'bet' || action === 'raise') && amount === legal.maxBetOrRaiseTo);
-  const callsAllIn = recommended === 'call' && legal.callAmount > 0 && !legal.canRaise;
-  if ((committing && recommended !== 'allin' && !callsAllIn) ||
-      (recommended === 'fold' && action !== 'fold')) {
+  const facingAllIn = legal.callAmount > 0 && !legal.canRaise;
+  const callsAllIn = recommended === 'call' && facingAllIn;
+  if (committing && recommended !== 'allin' && !callsAllIn) {
+    const pushing = legal.canBet || legal.canRaise;
     return {
       grade: 'mistake',
-      title: committing ? '不宜打光筹码' : '投入过多',
+      title: pushing ? '高风险诈唬全下' : '不宜用弱牌接全下',
       yourActionLabel,
       recommendedActionLabel: analysis.recommendedAction,
       mathSummary,
-      explanation: `${analysis.handTitle} 不值得这样投入筹码，建议${analysis.recommendedAction}。${analysis.recommendation}`,
+      explanation: pushing
+        ? `用${analysis.handTitle}主动全下，即便意图诈唬，也需要极高的弃牌率。被跟注时容易撞上强牌，建议${analysis.recommendedAction}。`
+        : `当前是${analysis.handTitle}，不宜用弱牌接全下。跟注无法迫使对手弃牌，建议${analysis.recommendedAction}。`,
+    };
+  }
+  if (recommended === 'fold' && action === 'call') {
+    return {
+      grade: 'mistake',
+      title: '跟注投入过多',
+      yourActionLabel,
+      recommendedActionLabel: analysis.recommendedAction,
+      mathSummary,
+      explanation: `${analysis.handTitle} 难以承担这次跟注。${facingAllIn ? '不宜用弱牌接全下。' : ''}跟注无法迫使对手弃牌，建议弃牌。`,
+    };
+  }
+  const semiBluff = analysis.estimatedEquityPct !== null && analysis.estimatedEquityPct >= 15;
+  if (betOrRaise && !committing &&
+      (recommended === 'check' || recommended === 'fold' || (recommended === 'call' && semiBluff))) {
+    return {
+      grade: 'ok',
+      title: semiBluff ? '半诈唬施压' : '诈唬施压',
+      yourActionLabel,
+      recommendedActionLabel: analysis.recommendedAction,
+      mathSummary,
+      explanation: semiBluff
+        ? `这次${ACTION_TEXT[action]}既有机会让对手弃牌，被跟注后也有听牌作为退路，预计命中率约为 ${analysis.estimatedEquityPct}%。`
+        : '这次进攻更像纯诈唬，主要靠牌桌形象和对手的弃牌率获利。考虑你的下注路线在这个牌面上能否代表强牌，并控制诈唬频率。',
     };
   }
 

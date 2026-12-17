@@ -252,3 +252,85 @@ describe('postflop bot and hints', () => {
     expect(evaluateHandHint(['Ac', '7d'], ['Ks', '8s', '2s', '4s'])?.tier).toBe('weak');
   });
 });
+
+describe('bluff-aware review', () => {
+  it('distinguishes late steals from early opens, weak shoves and expensive calls', () => {
+    function review(position: 'CO' | 'BTN' | 'SB' | 'UTG' | 'MP', action: 'raise' | 'allin' | 'call') {
+      const currentBet = action === 'call' ? 120 : 20;
+      const spot = {
+        holeCards: bottom, street: 'preflop' as const, position, communityCards: [],
+        legal: legalFor(2000, currentBet), stack: 2000, bigBlind: 20, currentBet, potSize: 30 + currentBet,
+      };
+      return evaluateUserDecision({
+        ...spot, analysis: analyzeSituationForCoach(spot), action, amount: action === 'raise' ? 60 : undefined,
+      });
+    }
+    for (const position of ['CO', 'BTN', 'SB'] as const) {
+      expect(review(position, 'raise')).toMatchObject({ grade: 'ok', title: '偷盲 / 诈唬加注' });
+    }
+    expect(review('UTG', 'raise').grade).toBe('mistake');
+    expect(review('MP', 'raise').grade).toBe('mistake');
+    expect(review('BTN', 'allin').grade).toBe('mistake');
+    expect(review('SB', 'call').grade).toBe('mistake');
+  });
+
+  it('recognizes a bluff bet with air and a bluff raise facing a bet', () => {
+    const holeCards: [Card, Card] = ['Qc', '7d'];
+    for (const action of ['bet', 'raise'] as const) {
+      const call = action === 'bet' ? 0 : 50;
+      expect(evaluateUserDecision({
+        holeCards, street: 'flop', action, amount: 120, legal: legalFor(400, call),
+        analysis: coach(holeCards, 400, call),
+      })).toMatchObject({ grade: 'ok', title: '诈唬施压' });
+    }
+  });
+
+  it('recognizes a semi-bluff with a flush draw', () => {
+    const holeCards: [Card, Card] = ['As', '7s'];
+    for (const action of ['bet', 'raise'] as const) {
+      const call = action === 'bet' ? 0 : 20;
+      expect(evaluateUserDecision({
+        holeCards, street: 'flop', action, amount: 50, legal: legalFor(200, call),
+        analysis: coach(holeCards, 200, call, ['Ks', '8s', '2d']),
+      })).toMatchObject({ grade: 'ok', title: '半诈唬施压' });
+    }
+  });
+
+  it('flags expensive bottom-pair calls and distinguishes calling off from shoving', () => {
+    function review(action: 'call' | 'allin' | 'bet', call: number) {
+      return evaluateUserDecision({
+        holeCards: bottom, street: 'flop', action, amount: action === 'bet' ? 200 : undefined,
+        legal: legalFor(200, call), analysis: coach(bottom, 200, call),
+      });
+    }
+    expect(review('call', 100)).toMatchObject({ grade: 'mistake', title: '跟注投入过多' });
+    for (const action of ['call', 'allin'] as const) {
+      expect(review(action, 200)).toMatchObject({ grade: 'mistake', explanation: expect.stringContaining('不宜用弱牌接全下') });
+    }
+    for (const action of ['allin', 'bet'] as const) {
+      expect(review(action, 0)).toMatchObject({ grade: 'mistake', title: '高风险诈唬全下' });
+    }
+  });
+});
+
+describe('stack depth and bot VPIP', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('light 3-bets 65s at 200 BB but folds at 20 BB against the same open', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.22);
+    const act = (stack: number) => decideBotAction({
+      holeCards: ['6s', '5s'], communityCards: [], street: 'preflop', position: 'MP', style: 'tag',
+      bigBlind: 20, stack, currentBet: 50, potSize: 80, legal: legalFor(stack, 50),
+    });
+    expect(act(400).action).toBe('fold');
+    expect(act(4000).action).toBe('raise');
+  });
+
+  it('still rejects a stack-sized continuation bet with bottom pair at 200 BB', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    expect(decideBotAction({
+      holeCards: bottom, communityCards: flop, street: 'flop', style: 'lag', isPreflopAggressor: true,
+      bigBlind: 20, stack: 4000, currentBet: 0, potSize: 12000, legal: legalFor(4000),
+    }).action).toBe('check');
+  });
+});
