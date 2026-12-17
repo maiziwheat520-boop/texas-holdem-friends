@@ -1,9 +1,7 @@
-import solver from 'pokersolver';
+import { evaluatePostflopHand } from './handStrength.js';
 import type { ActionType, Card, LegalActionsInfo, Street } from '../types.js';
 import type { TablePosition } from './coach.js';
 import { squidPressure, type SquidContext } from './squid.js';
-
-const { Hand } = solver;
 
 export type BotStyle = 'tag' | 'lag' | 'calling' | 'tight';
 
@@ -102,19 +100,6 @@ const RANK_VALUE: Record<string, number> = {
   '9': 9, T: 10, J: 11, Q: 12, K: 13, A: 14,
 };
 
-const HAND_NAME_ZH: Record<string, string> = {
-  'Royal Flush': '皇家同花顺',
-  'Straight Flush': '同花顺',
-  'Four of a Kind': '四条（金刚）',
-  'Full House': '葫芦',
-  'Flush': '同花',
-  'Straight': '顺子',
-  'Three of a Kind': '三条',
-  'Two Pair': '两对',
-  'Pair': '一对',
-  'High Card': '高牌',
-};
-
 /**
  * Computes a 0..1 preflop hand strength score (Chen-inspired + playable suited/broadway tuning).
  */
@@ -144,201 +129,17 @@ export function preflopStrength(holeCards: [Card, Card]): number {
   return Math.max(0.05, Math.min(0.93, score));
 }
 
-function detectFlushDraw(cards: Card[]): boolean {
-  if (cards.length < 5 || cards.length >= 7) return false;
-  const counts: Record<string, number> = {};
-  for (const c of cards) {
-    counts[c[1]] = (counts[c[1]] ?? 0) + 1;
-    if (counts[c[1]] === 4) return true;
-  }
-  return false;
-}
-
-function detectOpenEndedStraightDraw(cards: Card[]): boolean {
-  if (cards.length < 5 || cards.length >= 7) return false;
-  const unique = Array.from(new Set(cards.map((c) => RANK_VALUE[c[0]]))).sort((a, b) => a - b);
-  for (let i = 0; i <= unique.length - 4; i++) {
-    if (unique[i + 3] - unique[i] === 3 && unique[i] >= 3 && unique[i + 3] <= 13) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function analyzeBoardTexture(communityCards: Card[]): {
-  flushThreat: 0 | 1 | 2;
-  straightThreat: 0 | 1 | 2;
-  scareFactor: number;
-} {
-  if (communityCards.length < 3) {
-    return { flushThreat: 0, straightThreat: 0, scareFactor: 0 };
-  }
-
-  const boardSuits: Record<string, number> = {};
-  for (const c of communityCards) boardSuits[c[1]] = (boardSuits[c[1]] ?? 0) + 1;
-  const maxSuit = Math.max(...Object.values(boardSuits));
-  const flushThreat: 0 | 1 | 2 = maxSuit >= 4 ? 2 : maxSuit === 3 ? 1 : 0;
-
-  const uniqueRanks = Array.from(new Set(communityCards.map((c) => RANK_VALUE[c[0]]))).sort((a, b) => a - b);
-  // Check Ace-low wheel connectivity as well
-  if (uniqueRanks.includes(14) && !uniqueRanks.includes(1)) uniqueRanks.unshift(1);
-
-  let maxInWindow = 1;
-  for (let i = 0; i < uniqueRanks.length; i++) {
-    let count = 1;
-    for (let j = i + 1; j < uniqueRanks.length; j++) {
-      if (uniqueRanks[j] - uniqueRanks[i] <= 4) count++;
-    }
-    if (count > maxInWindow) maxInWindow = count;
-  }
-  const straightThreat: 0 | 1 | 2 = maxInWindow >= 4 ? 2 : maxInWindow === 3 ? 1 : 0;
-
-  const scareFactor =
-    (flushThreat === 2 ? 0.14 : flushThreat === 1 ? 0.06 : 0) +
-    (straightThreat === 2 ? 0.12 : straightThreat === 1 ? 0.05 : 0);
-
-  return { flushThreat, straightThreat, scareFactor };
-}
-
-/**
- * Evaluates board wetness (flush/straight threats) and relative pair quality.
- */
-function analyzePostflopStrength(holeCards: [Card, Card], communityCards: Card[]): {
-  strength: number;
-  isMonster: boolean;
-  isStrongDraw: boolean;
-  scareFactor: number;
-} {
-  const allCards = [...holeCards, ...communityCards];
-  const solved = Hand.solve(allCards);
-
-  const boardRanks = communityCards.map((c) => RANK_VALUE[c[0]]);
-  const maxBoardRank = Math.max(...boardRanks);
-  const holeRanks = [RANK_VALUE[holeCards[0][0]], RANK_VALUE[holeCards[1][0]]];
-  const isPocketPair = holeRanks[0] === holeRanks[1];
-
-  const { flushThreat, straightThreat, scareFactor } = analyzeBoardTexture(communityCards);
-  const fourFlushBoard = flushThreat === 2;
-  const threeFlushBoard = flushThreat === 1;
-  const fourStraightBoard = straightThreat === 2;
-  const threeStraightBoard = straightThreat === 1;
-
-  const hasFlushDraw = detectFlushDraw(allCards);
-  const hasOESD = detectOpenEndedStraightDraw(allCards);
-  const isStrongDraw = (hasFlushDraw || hasOESD) && solved.rank < 5;
-
-  // Rank 6+ (Flush, Full House, Quads, Straight Flush)
-  if (solved.rank >= 6) {
-    // Check if board itself already has a Full House (rank 7) or Four of a Kind (rank 8)
-    if (solved.rank === 7) {
-      const counts: Record<number, number> = {};
-      for (const r of boardRanks) counts[r] = (counts[r] ?? 0) + 1;
-      const vals = Object.values(counts);
-      const boardHasFullHouse = vals.includes(3) && vals.includes(2);
-      if (boardHasFullHouse) {
-        const hitBoard = boardRanks.includes(holeRanks[0]) || boardRanks.includes(holeRanks[1]);
-        const higherPocket = isPocketPair && holeRanks[0] > Math.min(...boardRanks);
-        if (!hitBoard && !higherPocket) {
-          return { strength: 0.25, isMonster: false, isStrongDraw: false, scareFactor };
-        }
-      }
-    }
-    return { strength: 0.92 + (solved.rank - 6) * 0.02, isMonster: true, isStrongDraw: false, scareFactor };
-  }
-  // Straight / Trips
-  if (solved.rank === 5) {
-    return { strength: fourFlushBoard ? 0.68 : 0.88, isMonster: !fourFlushBoard, isStrongDraw: false, scareFactor };
-  }
-  if (solved.rank === 4) {
-    const boardRankCounts: Record<number, number> = {};
-    for (const r of boardRanks) boardRankCounts[r] = (boardRankCounts[r] ?? 0) + 1;
-    const boardTripsRank = Object.entries(boardRankCounts).find(([, cnt]) => cnt >= 3)?.[0];
-
-    if (boardTripsRank !== undefined) {
-      // Board itself has Trips (e.g. 6-T-K-T-T)! Without a pocket pair or board kicker, player only holds high-card kicker
-      const tripsVal = Number(boardTripsRank);
-      const maxHole = Math.max(...holeRanks);
-      const hasAceKicker = maxHole === 14;
-      const beatsOtherBoard = maxHole > Math.max(...boardRanks.filter((r) => r !== tripsVal));
-      const s = hasAceKicker ? 0.45 : beatsOtherBoard ? 0.36 : 0.22;
-      return { strength: s, isMonster: false, isStrongDraw: false, scareFactor };
-    }
-
-    const isSet = isPocketPair && boardRanks.includes(holeRanks[0]);
-    let s = isSet ? 0.87 : 0.79;
-    if (fourFlushBoard || fourStraightBoard) s -= 0.14;
-    return { strength: s, isMonster: isSet && !fourFlushBoard && !fourStraightBoard, isStrongDraw: false, scareFactor };
-  }
-  // Two Pair
-  if (solved.rank === 3) {
-    const boardRankCounts: Record<number, number> = {};
-    for (const r of boardRanks) boardRankCounts[r] = (boardRankCounts[r] ?? 0) + 1;
-    const boardPairRanks = Object.entries(boardRankCounts)
-      .filter(([, cnt]) => cnt >= 2)
-      .map(([r]) => Number(r));
-
-    const hitHole0 = boardRanks.includes(holeRanks[0]);
-    const hitHole1 = boardRanks.includes(holeRanks[1]);
-
-    let s = 0.74;
-    if (boardPairRanks.length >= 2) {
-      const minBoardPair = Math.min(...boardPairRanks);
-      const beatsWithPocket = isPocketPair && holeRanks[0] > minBoardPair;
-      const tripsWithBoard = hitHole0 || hitHole1;
-      s = tripsWithBoard ? 0.76 : beatsWithPocket ? 0.56 : 0.22;
-    } else if (boardPairRanks.length === 1) {
-      const pairRank = boardPairRanks[0];
-      const pairedNonBoardPair =
-        (hitHole0 && holeRanks[0] !== pairRank) ||
-        (hitHole1 && holeRanks[1] !== pairRank) ||
-        isPocketPair;
-      s = pairedNonBoardPair ? 0.62 : 0.24;
-    } else {
-      s = hitHole0 && hitHole1 ? 0.80 : 0.70;
-    }
-
-    if (fourFlushBoard) s -= 0.16;
-    else if (threeFlushBoard) s -= 0.06;
-    if (fourStraightBoard) s -= 0.14;
-    else if (threeStraightBoard) s -= 0.05;
-    return {
-      strength: Math.max(0.18, s),
-      isMonster: s >= 0.78 && !fourFlushBoard && !fourStraightBoard,
-      isStrongDraw: false,
-      scareFactor,
-    };
-  }
-  // One Pair
-  if (solved.rank === 2) {
-    let s = 0.34;
-    if (isPocketPair && holeRanks[0] > maxBoardRank) {
-      s = 0.72;
-    } else if (holeRanks.includes(maxBoardRank)) {
-      const kicker = holeRanks[0] === maxBoardRank ? holeRanks[1] : holeRanks[0];
-      s = kicker >= 12 ? 0.66 : kicker >= 9 ? 0.58 : 0.51;
-    } else if (boardRanks.includes(holeRanks[0]) || boardRanks.includes(holeRanks[1])) {
-      s = 0.42;
-    } else {
-      s = 0.25;
-    }
-
-    if (fourFlushBoard) s -= 0.18;
-    else if (threeFlushBoard) s -= 0.06;
-    if (fourStraightBoard) s -= 0.14;
-    else if (threeStraightBoard) s -= 0.05;
-    if (hasFlushDraw || hasOESD) s = Math.max(s, 0.58);
-
-    return { strength: Math.max(0.16, s), isMonster: false, isStrongDraw, scareFactor };
-  }
-
-  // High card + draws
-  let highCardStrength = 0.16;
-  if (hasFlushDraw && hasOESD) highCardStrength = 0.62;
-  else if (hasFlushDraw) highCardStrength = 0.48;
-  else if (hasOESD) highCardStrength = 0.45;
-  else if (Math.max(...holeRanks) > maxBoardRank) highCardStrength = 0.24;
-
-  return { strength: highCardStrength, isMonster: false, isStrongDraw, scareFactor };
+function analyzePostflopStrength(holeCards: [Card, Card], communityCards: Card[]) {
+  const hand = evaluatePostflopHand(holeCards, communityCards);
+  const { relativeStrength, texture, outs, madeHand } = hand;
+  return {
+    ...hand,
+    strength: Math.max(relativeStrength, outs >= 12 ? 0.6 : outs >= 8 ? 0.48 : 0),
+    isMonster: relativeStrength >= 0.8,
+    isStrongDraw: outs >= 8,
+    canBluff: madeHand === 'high_card' && !hand.playsBoard,
+    scareFactor: texture.threat === 'high' ? 0.14 : texture.threat === 'medium' ? 0.06 : 0,
+  };
 }
 
 export function evaluateHandHint(holeCards: [Card, Card] | null, communityCards: Card[]): HandHint | null {
@@ -352,34 +153,19 @@ export function evaluateHandHint(holeCards: [Card, Card] | null, communityCards:
     return { labelZh: '弱起手牌', tier: 'weak', detail: '面对加注通常建议弃牌' };
   }
 
-  const allCards = [...holeCards, ...communityCards];
-  const solved = Hand.solve(allCards);
-  const labelZh = HAND_NAME_ZH[solved.name] ?? solved.name;
-  const hasFlushDraw = detectFlushDraw(allCards);
-  const hasOESD = detectOpenEndedStraightDraw(allCards);
-
-  if (solved.rank >= 6) {
-    return { labelZh, tier: 'monster', detail: '成牌极强，注意构建底池获取价值' };
+  const hand = evaluatePostflopHand(holeCards, communityCards);
+  const { relativeStrength, outs, drawLabelZh } = hand;
+  const labelZh = drawLabelZh ? `${hand.labelZh} · ${drawLabelZh}` : hand.labelZh;
+  if (hand.canStackOff) {
+    return { labelZh, tier: relativeStrength >= 0.85 ? 'monster' : 'strong', detail: '可以主动下注获取价值' };
   }
-  if (solved.rank >= 3) {
-    return { labelZh, tier: 'strong', detail: '强牌力，警惕公共牌同花/顺子危险面' };
+  if (outs) {
+    return { labelZh, tier: 'draw', detail: `约有 ${outs} 张补牌，结合底池赔率判断跟注成本` };
   }
-  if (solved.rank === 2) {
-    const pairBonus = hasFlushDraw ? ' + 同花听牌' : hasOESD ? ' + 两头顺听牌' : '';
-    return {
-      labelZh: `${labelZh}${pairBonus}`,
-      tier: 'medium',
-      detail: pairBonus ? '成对带听牌，具备不错发展潜力' : '中对或顶对，控制底池大小',
-    };
+  if (relativeStrength >= 0.36) {
+    return { labelZh, tier: 'medium', detail: '控制底池，谨慎面对重注' };
   }
-  if (hasFlushDraw || hasOESD) {
-    return {
-      labelZh: hasFlushDraw ? '同花听牌' : '两头顺听牌',
-      tier: 'draw',
-      detail: '约 32%~36% 概率击中成牌，留意底池赔率',
-    };
-  }
-  return { labelZh, tier: 'weak', detail: '目前仅高牌，谨慎跟注大额下注' };
+  return { labelZh, tier: 'weak', detail: '优先过牌，面对重注通常弃牌' };
 }
 
 export function estimateBotThinkMs(params: {
@@ -567,13 +353,23 @@ export function decideBotAction(params: SquidContext & {
   }
 
   // === POSTFLOP STRATEGY ===
-  const { strength, isMonster, isStrongDraw, scareFactor } = analyzePostflopStrength(holeCards, communityCards);
+  const hand = analyzePostflopStrength(holeCards, communityCards);
+  const { strength, isMonster, isStrongDraw, canBluff, scareFactor, canStackOff } = hand;
   const effStrength = Math.max(0, Math.min(1, strength + looseness * 0.5));
-  const spr = potSize > 0 ? stack / potSize : 10;
-  const callRatio = potSize > 0 ? legal.callAmount / (potSize + legal.callAmount) : 0;
+  const potBeforeCall = Math.max(1, potSize - legal.callAmount);
+  const spr = stack / potBeforeCall;
+  const callRatio = legal.callAmount / Math.max(1, potSize + legal.callAmount);
 
-  // Low SPR commitment with strong hands
-  if (spr <= 1.2 && effStrength >= 0.64) {
+  // Bet/raise amounts are street totals. Guard the new chips committed after rounding and clamping.
+  function sizedAction(target: number): { action: ActionType; amount?: number } | null {
+    const amount = clampAmount(Math.round(target), legal.minBetOrRaiseTo, legal.maxBetOrRaiseTo);
+    const alreadyBet = legal.maxBetOrRaiseTo - stack;
+    if (amount - alreadyBet >= stack * 0.65 && !canStackOff && hand.draw !== 'combo_draw') return null;
+    if (amount >= legal.maxBetOrRaiseTo) return { action: 'allin' };
+    return { action: legal.canBet ? 'bet' : 'raise', amount };
+  }
+
+  if (spr <= 1.3 && canStackOff) {
     if (legal.canBet || legal.canRaise) return { action: 'allin' };
     if (legal.canCall) return { action: 'call' };
   }
@@ -587,11 +383,11 @@ export function decideBotAction(params: SquidContext & {
 
     // Preflop aggressor continuation bet (C-Bet) on flop, especially on drier boards
     const cbetFreq = scareFactor === 0 ? 0.72 : 0.48;
-    const wantsCBet = street === 'flop' && isPreflopAggressor && r < cbetFreq;
+    const wantsCBet = street === 'flop' && isPreflopAggressor && !hand.texture.paired && r < cbetFreq;
 
     const wantsValueBet = effStrength >= 0.60 && r < 0.78 + aggression;
     const wantsSemiBluff = isStrongDraw && r < semiBluffFreq + drive;
-    const wantsPureBluff = effStrength < 0.32 && r < bluffFreq + drive * 1.5;
+    const wantsPureBluff = canBluff && effStrength < 0.32 && r < bluffFreq + drive * 1.5;
 
     if ((wantsValueBet || wantsSemiBluff || wantsPureBluff || wantsCBet) && legal.canBet) {
       // Polarized overbet occasionally on river with monsters or pure bluffs
@@ -611,37 +407,31 @@ export function decideBotAction(params: SquidContext & {
       const rawTarget = Math.max(bigBlind, potSize * sizingFactor);
       const step = Math.max(1, Math.round(bigBlind / 2));
       const roundedTarget = Math.round(rawTarget / step) * step;
-      const target = clampAmount(roundedTarget, legal.minBetOrRaiseTo, legal.maxBetOrRaiseTo);
-      if (target >= legal.maxBetOrRaiseTo) return { action: 'allin' };
-      return { action: 'bet', amount: target };
+      return sizedAction(roundedTarget) ?? { action: 'check' };
     }
     return { action: 'check' };
   }
 
   // Facing a bet/raise postflop
   if ((isMonster || effStrength >= 0.78) && legal.canRaise && r < 0.72 + aggression) {
-    const raiseTo = clampAmount(
-      Math.round(currentBet * 2.5 + potSize * 0.3),
-      legal.minBetOrRaiseTo,
-      legal.maxBetOrRaiseTo
-    );
-    if (raiseTo >= legal.maxBetOrRaiseTo) return { action: 'allin' };
-    return { action: 'raise', amount: raiseTo };
+    const raise = sizedAction(currentBet * 2.5 + potSize * 0.3);
+    if (raise) return raise;
   }
 
   // Facing a heavy bet / all-in commitment (>= 45% of remaining stack): require two-pair+ or selective bluff-catch
   const isHeavyCommitment = legal.callAmount >= stack * 0.45 || legal.callAmount >= bigBlind * 12;
   if (isHeavyCommitment) {
-    if (effStrength >= 0.75 && legal.canCall) {
+    if (canStackOff && effStrength >= 0.75 && legal.canCall) {
       return { action: 'call' };
     }
     // Single-pair / overpair (0.64..0.74) bluff-catches selectively; scary wet boards fold more often
     const baseCatch = style === 'calling' ? 0.55 : style === 'lag' ? 0.38 : style === 'tag' ? 0.25 : 0.10;
     const bluffCatchChance = Math.max(0.05, baseCatch + drive - scareFactor * 1.2);
-    if (effStrength >= 0.64 && legal.canCall && r < bluffCatchChance) {
+    if (canStackOff && effStrength >= 0.64 && legal.canCall && r < bluffCatchChance) {
       return { action: 'call' };
     }
-    if (isStrongDraw && street !== 'river' && callRatio <= 0.34 && legal.canCall) {
+    const hitRate = hand.outs * (street === 'flop' && legal.callAmount >= stack ? 0.04 : 0.02);
+    if (isStrongDraw && callRatio <= hitRate && legal.canCall) {
       return { action: 'call' };
     }
     return legal.canFold ? { action: 'fold' } : { action: 'check' };
@@ -653,16 +443,10 @@ export function decideBotAction(params: SquidContext & {
     legal.canRaise &&
     spr > 1.8 &&
     callRatio <= 0.36 &&
-    ((isStrongDraw && r < bluffRaiseFreq * 2) || (effStrength < 0.30 && r < bluffRaiseFreq))
+    ((isStrongDraw && r < bluffRaiseFreq * 2) || (canBluff && effStrength < 0.30 && r < bluffRaiseFreq))
   ) {
-    const raiseTo = clampAmount(
-      Math.round(currentBet * 2.4),
-      legal.minBetOrRaiseTo,
-      legal.maxBetOrRaiseTo
-    );
-    if (raiseTo < legal.maxBetOrRaiseTo * 0.65) {
-      return { action: 'raise', amount: raiseTo };
-    }
+    const raise = sizedAction(currentBet * 2.4);
+    if (raise) return raise;
   }
 
   // Pot-odds disciplined call check with street pressure + board texture threat

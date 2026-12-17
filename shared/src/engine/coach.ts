@@ -1,9 +1,7 @@
-import solver from 'pokersolver';
-import type { ActionType, Card, LegalActionsInfo, Street } from '../types.js';
+import { evaluatePostflopHand } from './handStrength.js';
+import type { ActionType, Card, LegalActionsInfo, PublicPlayerView, Street } from '../types.js';
 import { preflopStrength } from './bot.js';
 import { squidPressure, type SquidContext } from './squid.js';
-
-const { Hand } = solver;
 
 export type TablePosition = 'BTN' | 'SB' | 'BB' | 'UTG' | 'MP' | 'CO';
 
@@ -15,6 +13,7 @@ export interface CoachAnalysis {
   outs: number;
   estimatedEquityPct: number | null;
   potOddsPct: number | null;
+  postflopAction?: ActionType;
   recommendedAction: string;
   recommendation: string;
   verdict: 'good' | 'neutral' | 'caution';
@@ -30,24 +29,6 @@ export interface ActionFeedback {
 }
 
 const RANK_ORDER = '23456789TJQKA';
-const RANK_VALUE: Record<string, number> = {
-  '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8,
-  '9': 9, T: 10, J: 11, Q: 12, K: 13, A: 14,
-};
-
-const HAND_NAME_ZH: Record<string, string> = {
-  'Royal Flush': '皇家同花顺',
-  'Straight Flush': '同花顺',
-  'Four of a Kind': '四条（金刚）',
-  'Full House': '葫芦',
-  'Flush': '同花',
-  'Straight': '顺子',
-  'Three of a Kind': '三条',
-  'Two Pair': '两对',
-  'Pair': '一对',
-  'High Card': '高牌',
-};
-
 export const POSITION_DESC: Record<TablePosition, string> = {
   UTG: 'UTG（枪口位 · 早位）',
   MP: 'MP（中位）',
@@ -122,48 +103,6 @@ export function formatHandNotation(holeCards: [Card, Card]): string {
   return `${hi}${lo}${suited ? 's' : 'o'}`;
 }
 
-function estimateOuts(holeCards: [Card, Card], communityCards: Card[]): { outs: number; drawDesc: string[] } {
-  if (communityCards.length < 3 || communityCards.length >= 5) {
-    return { outs: 0, drawDesc: [] };
-  }
-
-  const all = [...holeCards, ...communityCards];
-  const solved = Hand.solve(all);
-  let outs = 0;
-  const drawDesc: string[] = [];
-
-  const suitCount: Record<string, number> = {};
-  for (const c of all) suitCount[c[1]] = (suitCount[c[1]] ?? 0) + 1;
-  if (Object.values(suitCount).some((cnt) => cnt === 4)) {
-    outs += 9;
-    drawDesc.push('同花听牌(9 Outs)');
-  }
-
-  const ranks = Array.from(new Set(all.map((c) => RANK_VALUE[c[0]]))).sort((a, b) => a - b);
-  let hasOESD = false;
-  for (let i = 0; i <= ranks.length - 4; i++) {
-    if (ranks[i + 3] - ranks[i] === 3 && ranks[i] >= 3 && ranks[i + 3] <= 13) {
-      hasOESD = true;
-      break;
-    }
-  }
-  if (hasOESD && solved.rank < 5) {
-    outs += outs > 0 ? 6 : 8;
-    drawDesc.push('两头顺听牌(8 Outs)');
-  }
-
-  if (solved.rank === 1) {
-    const maxBoard = Math.max(...communityCards.map((c) => RANK_VALUE[c[0]]));
-    const overcards = holeCards.filter((c) => RANK_VALUE[c[0]] > maxBoard).length;
-    if (overcards > 0) {
-      outs += overcards * 3;
-      drawDesc.push(`${overcards}张高牌(${overcards * 3} Outs)`);
-    }
-  }
-
-  return { outs, drawDesc };
-}
-
 function squidAdvice(params: SquidContext): string {
   switch (squidPressure(params)) {
     case 'bubble': return ' 鱿鱼泡沫期，你仍是 0 鱼，留意后位抢盲机会，只有独赢主池才能拿鱼。';
@@ -176,6 +115,7 @@ function squidAdvice(params: SquidContext): string {
 }
 
 export function analyzeSituationForCoach(params: SquidContext & {
+  state?: { players?: Pick<PublicPlayerView, 'status' | 'betThisStreet'>[] };
   holeCards: [Card, Card] | null;
   communityCards: Card[];
   street: Street;
@@ -191,7 +131,6 @@ export function analyzeSituationForCoach(params: SquidContext & {
 
   const resolvedStack = params.stack ?? bigBlind * 100;
   const stackBB = Math.round((resolvedStack / Math.max(1, bigBlind)) * 10) / 10;
-  const spr = potSize > 0 ? resolvedStack / potSize : 99;
 
   const notation = formatHandNotation(holeCards);
   const positionLabel = POSITION_DESC[position];
@@ -275,142 +214,64 @@ export function analyzeSituationForCoach(params: SquidContext & {
     };
   }
 
-  const solved = Hand.solve([...holeCards, ...communityCards]);
-  const rawHandNameZh = HAND_NAME_ZH[solved.name] ?? solved.name;
-  const { outs, drawDesc } = estimateOuts(holeCards, communityCards);
-  const multiplier = street === 'flop' ? 4 : street === 'turn' ? 2 : 0;
-  const estimatedEquityPct = outs > 0 && multiplier > 0 ? Math.min(65, outs * multiplier) : null;
+  const hand = evaluatePostflopHand(holeCards, communityCards);
+  const { texture, labelZh, drawLabelZh, outs, relativeStrength, canStackOff } = hand;
+  const handTitle = drawLabelZh ? `${labelZh} · ${drawLabelZh}` : labelZh;
+  const callAmount = legal?.callAmount ?? 0;
+  const potBeforeCall = Math.max(1, potSize - callAmount);
+  const spr = resolvedStack / potBeforeCall;
+  const facingShove = callAmount > 0 && (callAmount >= resolvedStack ||
+    params.state?.players?.some(p => p.status === 'allin' && p.betThisStreet === currentBet));
+  const heavy = callAmount >= potBeforeCall / 2;
+  const boardNote = texture.fourFlush ? `公牌已有${texture.maxSuitCount}张同花`
+    : texture.oneCardStraight ? '警惕单张成顺'
+    : texture.boardTrips ? '公牌已有三条'
+    : texture.paired ? '公牌有对子，留意三条和葫芦'
+    : texture.threeFlush ? '公牌已有3张同花'
+    : texture.threat === 'medium' ? '公牌连张，留意顺子' : '牌面较安全';
 
-  // Detect board-gifted pairs/trips/full-house so coach never misleads player into overvaluing board cards
-  const boardRanks = communityCards.map((c) => RANK_VALUE[c[0]]);
-  const holeRanks = [RANK_VALUE[holeCards[0][0]], RANK_VALUE[holeCards[1][0]]];
-  const isPocketPair = holeRanks[0] === holeRanks[1];
-  const hitHole0 = boardRanks.includes(holeRanks[0]);
-  const hitHole1 = boardRanks.includes(holeRanks[1]);
+  // The rule of four assumes we can see both remaining cards.
+  const estimatedEquityPct = outs ? outs * (street === 'flop' && facingShove ? 4 : 2) : null;
+  const drawNote = outs ? `约有 ${outs} 张补牌，${street === 'flop' && facingShove ? '到河牌' : '下一张'}命中率约 ${estimatedEquityPct}%，命中也可能落后。` : '';
 
-  const boardRankCounts: Record<number, number> = {};
-  for (const r of boardRanks) boardRankCounts[r] = (boardRankCounts[r] ?? 0) + 1;
-  const boardPairRanks = Object.entries(boardRankCounts)
-    .filter(([, cnt]) => cnt >= 2)
-    .map(([r]) => Number(r));
-  const boardTripsRank = Object.entries(boardRankCounts).find(([, cnt]) => cnt >= 3)?.[0];
-
-  let effectiveRank = solved.rank;
-  let handNameZh = rawHandNameZh;
-  if (solved.rank === 2 && boardPairRanks.length >= 1 && !hitHole0 && !hitHole1 && !isPocketPair) {
-    effectiveRank = 1;
-    handNameZh = '仅高牌（牌面公对）';
-  } else if (solved.rank === 3 && boardPairRanks.length >= 2 && !hitHole0 && !hitHole1 && !isPocketPair) {
-    effectiveRank = 1;
-    handNameZh = '仅高牌（牌面双公对）';
-  } else if (solved.rank === 3 && boardPairRanks.length === 1) {
-    const pRank = boardPairRanks[0];
-    const pairedOther = (hitHole0 && holeRanks[0] !== pRank) || (hitHole1 && holeRanks[1] !== pRank) || isPocketPair;
-    if (!pairedOther) {
-      effectiveRank = 1;
-      handNameZh = '仅高牌（牌面公对）';
-    }
-  } else if (solved.rank === 4 && boardTripsRank !== undefined && !isPocketPair && !hitHole0 && !hitHole1) {
-    effectiveRank = 1;
-    handNameZh = '仅高牌（牌面自带三条）';
+  function advice(action: ActionType, recommendedAction: string, reason: string,
+    verdict: CoachAnalysis['verdict'] = 'neutral'): CoachAnalysis {
+    return {
+      position, positionLabel, handNotation: notation, handTitle, outs, estimatedEquityPct, potOddsPct,
+      postflopAction: action, recommendedAction, verdict,
+      recommendation: `${handTitle}，${boardNote}。${drawNote}${reason}${squidAdvice(params)}`,
+    };
   }
 
-  // Board texture analysis (flush & straight threats)
-  const boardSuits: Record<string, number> = {};
-  for (const c of communityCards) boardSuits[c[1]] = (boardSuits[c[1]] ?? 0) + 1;
-  const maxBoardSuit = Math.max(...Object.values(boardSuits));
-  const uniqueBoardRanks = Array.from(new Set(boardRanks)).sort((a, b) => a - b);
-  if (uniqueBoardRanks.includes(14) && !uniqueBoardRanks.includes(1)) uniqueBoardRanks.unshift(1);
-  let maxConn = 1;
-  for (let i = 0; i < uniqueBoardRanks.length; i++) {
-    let cnt = 1;
-    for (let j = i + 1; j < uniqueBoardRanks.length; j++) {
-      if (uniqueBoardRanks[j] - uniqueBoardRanks[i] <= 4) cnt++;
+  if (canStackOff && spr <= 1.3 && !facingShove && (legal?.canBet || legal?.canRaise)) {
+    return advice('allin', '全下拿价值 (All-in)', `SPR 为 ${spr.toFixed(2)}，当前成牌够强，可以主动打光。`, 'good');
+  }
+  if (!callAmount) {
+    if (canStackOff && legal?.canBet) {
+      return advice('bet', '价值下注（1/2～2/3 池）', '让较弱的成牌和听牌付费。', 'good');
     }
-    if (cnt > maxConn) maxConn = cnt;
+    return advice('check', '过牌控池', outs ? '免费争取改善牌力。' : '控制底池，避免投入过多筹码。');
   }
 
-  const boardWarnings: string[] = [];
-  if (maxBoardSuit >= 4) boardWarnings.push('牌面4张同花极危险');
-  else if (maxBoardSuit === 3) boardWarnings.push('牌面有3张同花听牌/成花可能');
-  if (maxConn >= 4) boardWarnings.push('牌面4张连顺威胁极大');
-  else if (maxConn === 3) boardWarnings.push('牌面连张成顺威胁');
-  if (boardPairRanks.length >= 1) boardWarnings.push('牌面有公对需防葫芦/三条');
-  const boardNote = boardWarnings.length > 0 ? `（${boardWarnings[0]}）` : '（干燥牌面）';
-  const highBoardThreat = maxBoardSuit >= 4 || maxConn >= 4;
-
-  let recommendation = '';
-  let recommendedAction = '过牌';
-  let verdict: CoachAnalysis['verdict'] = 'neutral';
-
-  const sprNote = spr <= 1.3 ? `（低 SPR=${spr.toFixed(1)} 已套池）` : '';
-
-  if (effectiveRank >= 6) {
-    verdict = 'good';
-    recommendedAction = spr <= 1.3 ? '全下拿价值 (All-in)' : legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
-    recommendation = `你已击中 ${handNameZh}${boardNote}${sprNote}，属极强成牌。${spr <= 1.3 ? '筹码底池比很低，直接全下即可。' : '建议主动构建底池拿价值。'}`;
-  } else if (effectiveRank >= 3) {
-    if (highBoardThreat && spr > 1.3) {
-      verdict = 'neutral';
-      recommendedAction = legal?.canCheck ? '过牌控池' : '谨慎跟注 / 防守';
-      recommendation = `你有 ${handNameZh}，但${boardWarnings.join('且')}，面对重注切勿盲目打光。`;
-    } else {
-      verdict = 'good';
-      recommendedAction = spr <= 1.3 ? '全下 (All-in)' : legal?.canBet ? '价值下注 (1/2~2/3池)' : '加注 / 跟注拿价值';
-      recommendation = `你已击中 ${handNameZh}${boardNote}${sprNote}，属强成牌。${spr <= 1.3 ? '已套池，直接全下获取价值。' : '建议主动下 1/2~2/3 底池拿价值。'}`;
+  if (canStackOff && (relativeStrength >= 0.78 || callAmount <= potBeforeCall || spr <= 1.3)) {
+    if (relativeStrength >= 0.78 && !facingShove && legal?.canRaise) {
+      return advice('raise', '价值加注', '强成牌可以向较弱的牌争取更多价值。', 'good');
     }
-  } else if (effectiveRank === 2) {
-    verdict = highBoardThreat && spr > 1.3 ? 'neutral' : 'good';
-    recommendedAction =
-      spr <= 1.3
-        ? '直接全下 / 接全下 (已套池)'
-        : legal?.canCheck
-        ? '过牌控池或小注试探'
-        : highBoardThreat
-        ? '谨慎跟注或弃牌'
-        : '适度跟注';
-    const extra = drawDesc.length ? ` + ${drawDesc.join('、')}` : '';
-    recommendation = `当前为 ${handNameZh}${extra}${boardNote}${sprNote}。${
-      spr <= 1.3
-        ? '剩余筹码不足 1.3 倍底池，成对已有足够权益直接打光。'
-        : highBoardThreat
-        ? '危险牌面单对子价值大降，避免面对重注硬跟。'
-        : '有摊牌价值，控制好底池大小。'
-    }`;
-  } else if (estimatedEquityPct !== null && potOddsPct !== null) {
-    if (estimatedEquityPct >= potOddsPct) {
-      verdict = 'good';
-      recommendedAction = '跟注 (+EV)';
-      recommendation = `你有 ${drawDesc.join('、')}${boardNote}，估算胜率约 ${estimatedEquityPct}% > 所需底池赔率 ${potOddsPct}%，跟注期望为正（+EV）。`;
-    } else {
-      verdict = 'caution';
-      recommendedAction = '弃牌 (赔率不足)';
-      recommendation = `估算听牌胜率约 ${estimatedEquityPct}% < 所需底池赔率 ${potOddsPct}%${boardNote}，直接跟注赔率不足。`;
-    }
-  } else if (drawDesc.length > 0) {
-    verdict = 'neutral';
-    recommendedAction = legal?.canCheck ? '免费过牌或半诈唬' : '结合赔率决定';
-    recommendation = `目前有 ${drawDesc.join('、')}${boardNote}（约 ${estimatedEquityPct ?? 0}% 概率击中），可尝试半诈唬或免费看下一张牌。`;
-  } else {
-    verdict = 'caution';
-    recommendedAction = legal?.canCheck ? '过牌控池' : '弃牌止损';
-    recommendation = legal?.canCheck
-      ? `当前仅 ${handNameZh}${boardNote}，切勿误当成牌打价值，过牌即可。`
-      : `当前仅 ${handNameZh}${boardNote}，面对对手下注建议果断弃牌止损。`;
+    return advice('call', '跟注', '当前牌力足以继续，跟注保留对方的诈唬。', 'good');
   }
 
-  return {
-    position,
-    positionLabel,
-    handNotation: notation,
-    handTitle: drawDesc.length > 0 && effectiveRank <= 2 ? `${handNameZh} · ${drawDesc[0]}` : handNameZh,
-    outs,
-    estimatedEquityPct,
-    potOddsPct,
-    recommendedAction,
-    recommendation: recommendation + squidAdvice(params),
-    verdict,
-  };
+  if (estimatedEquityPct !== null && potOddsPct !== null && estimatedEquityPct >= potOddsPct &&
+      (outs >= 8 || (!heavy && !facingShove))) {
+    return advice('call', '考虑跟注', `跟注门槛为 ${potOddsPct}%，还要考虑对手范围和后续下注。`);
+  }
+
+  const weak = relativeStrength < 0.36;
+  const cheap = potOddsPct !== null && potOddsPct <= (weak ? 15 : relativeStrength >= 0.54 ? 26 : 21);
+  const showdownValue = relativeStrength >= 0.25 || (hand.pairClass === 'board_pair' && !hand.playsBoard);
+  if (!facingShove && cheap && showdownValue && (weak ? !heavy : callAmount <= potBeforeCall / 2)) {
+    return advice('call', '谨慎跟注', '跟注成本较低，可以抓诈唬，遇到进一步施压要重新评估。');
+  }
+  return advice('fold', '弃牌', '当前牌力不足以承担这次下注，保留筹码。', 'caution');
 }
 
 /**
@@ -443,7 +304,7 @@ export function evaluateUserDecision(params: {
 
   const mathParts: string[] = [];
   if (analysis.handTitle) mathParts.push(`牌力：${analysis.handTitle}`);
-  if (analysis.estimatedEquityPct !== null) mathParts.push(`估算胜率 ≈ ${analysis.estimatedEquityPct}%`);
+  if (analysis.estimatedEquityPct !== null) mathParts.push(`听牌命中率 ≈ ${analysis.estimatedEquityPct}%`);
   if (analysis.potOddsPct !== null) mathParts.push(`跟注门槛 ${analysis.potOddsPct}%`);
   const mathSummary = mathParts.length > 0 ? mathParts.join(' · ') : null;
 
@@ -531,63 +392,26 @@ export function evaluateUserDecision(params: {
     };
   }
 
-  if (action === 'call' && analysis.potOddsPct !== null && analysis.estimatedEquityPct !== null) {
-    if (analysis.estimatedEquityPct >= analysis.potOddsPct) {
-      return {
-        grade: 'good',
-        title: '+EV 跟注：底池赔率划算',
-        yourActionLabel,
-        recommendedActionLabel: analysis.recommendedAction,
-        mathSummary,
-        explanation: `胜率估算 ${analysis.estimatedEquityPct}% 高于跟注门槛 ${analysis.potOddsPct}%，长期盈利。`,
-      };
-    }
+  const recommended = analysis.postflopAction;
+  const committing = action === 'allin' ||
+    ((action === 'bet' || action === 'raise') && amount === legal.maxBetOrRaiseTo);
+  const callsAllIn = recommended === 'call' && legal.callAmount > 0 && !legal.canRaise;
+  if ((committing && recommended !== 'allin' && !callsAllIn) ||
+      (recommended === 'fold' && action !== 'fold')) {
     return {
       grade: 'mistake',
-      title: '-EV 跟注：赔率不足',
+      title: committing ? '不宜打光筹码' : '投入过多',
       yourActionLabel,
       recommendedActionLabel: analysis.recommendedAction,
       mathSummary,
-      explanation: `需要 ${analysis.potOddsPct}% 胜率才能回本，当前听牌胜率约 ${analysis.estimatedEquityPct}%，不划算。`,
+      explanation: `${analysis.handTitle} 不值得这样投入筹码，建议${analysis.recommendedAction}。${analysis.recommendation}`,
     };
   }
 
-  if (action === 'call' && analysis.verdict === 'caution' && (analysis.potOddsPct === null || analysis.potOddsPct >= 18)) {
-    return {
-      grade: 'mistake',
-      title: '-EV 跟注：牌力与赔率均不足',
-      yourActionLabel,
-      recommendedActionLabel: analysis.recommendedAction,
-      mathSummary,
-      explanation: `目前缺乏成牌与有效听牌，面对下注跟注（需 ${analysis.potOddsPct ?? ''}% 胜率）长期亏损。`,
-    };
-  }
-
-  if (analysis.verdict === 'caution' && action === 'fold') {
-    return {
-      grade: 'good',
-      title: '+EV 止损：合理弃牌',
-      yourActionLabel,
-      recommendedActionLabel: analysis.recommendedAction,
-      mathSummary,
-      explanation: '牌力与赔率不足时果断弃牌，避免继续流血。',
-    };
-  }
-
-  if (analysis.verdict === 'good' && (action === 'bet' || action === 'raise')) {
-    return {
-      grade: 'good',
-      title: '+EV 价值下注',
-      yourActionLabel,
-      recommendedActionLabel: analysis.recommendedAction,
-      mathSummary,
-      explanation: '手持强牌主动下注，让对手的听牌或弱对子付出代价。',
-    };
-  }
-
+  const matched = action === recommended || (committing && (recommended === 'allin' || callsAllIn));
   return {
-    grade: 'ok',
-    title: '决策复盘',
+    grade: matched ? 'good' : 'ok',
+    title: matched ? (action === 'fold' ? '合理弃牌' : '合理选择') : '决策复盘',
     yourActionLabel,
     recommendedActionLabel: analysis.recommendedAction,
     mathSummary,
