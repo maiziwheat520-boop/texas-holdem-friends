@@ -16,8 +16,10 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_SQUID_CONFIG,
+  INTERACTIONS,
   type ActionType,
   type ChatMessage,
+  type InteractionId,
   type PublicPlayerView,
   type SquidConfig,
   type TableStateView,
@@ -60,8 +62,9 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
   const [hostOpen, setHostOpen] = useState(false);
   const [squidError, setSquidError] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [messages, setMessages] = useState<(ChatMessage & { expiresAt: number })[]>([]);
+  const [messages, setMessages] = useState<(ChatMessage & { expiresAt: number; propExpiresAt: number })[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
+  const [interactionTargetId, setInteractionTargetId] = useState<string | null>(null);
 
   useEffect(() => {
     const socket = getSocket();
@@ -110,7 +113,8 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
     const socket = getSocket();
     const onChat = (msg: ChatMessage) => {
       // Time bubbles locally so a difference between client and server clocks doesn't affect them.
-      const received = { ...msg, expiresAt: Date.now() + 4500 };
+      const now = Date.now();
+      const received = { ...msg, expiresAt: now + 4500, propExpiresAt: now + 3200 };
       setMessages(prev => [...prev.slice(-49), received]);
       if (!chatOpen && msg.playerId !== session.playerId) setUnreadChat(n => n + 1);
     };
@@ -376,11 +380,27 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             }
 
             const isTurn = view.currentTurnSeat === realSeat;
+            const activeProp = messages
+              .filter(m => m.interaction?.targetPlayerId === player.playerId && m.propExpiresAt > nowMs)
+              .at(-1)?.interaction?.propId;
+            const canInteract = !!myPlayer?.connected && player.playerId !== view.myPlayerId;
             return (
               <OnlineSeatBadge
                 key={player.playerId}
                 player={player}
-                bubble={messages.filter(m => m.playerId === player.playerId && m.expiresAt > nowMs).at(-1)}
+                bubble={messages.filter(m => !m.interaction && m.playerId === player.playerId && m.expiresAt > nowMs).at(-1)}
+                activeProp={activeProp}
+                canInteract={canInteract}
+                interactionOpen={canInteract && interactionTargetId === player.playerId}
+                onToggleInteraction={() =>
+                  setInteractionTargetId(cur => (cur === player.playerId ? null : player.playerId))
+                }
+                onSendInteraction={(propId) => {
+                  setInteractionTargetId(null);
+                  getSocket().emit('send_interaction', { targetPlayerId: player.playerId, propId }, (res) => {
+                    if (!res.ok) showError(res.error || '互动失败');
+                  });
+                }}
                 squid={view.squid}
                 pos={pos}
                 side={visualIdx <= maxSeats / 2 ? 'left' : 'right'}
@@ -785,7 +805,14 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
       )}
 
       {chatOpen && (
-        <ChatDrawer messages={messages} canSend={!!myPlayer?.connected} onClose={() => setChatOpen(false)} />
+        <ChatDrawer
+          messages={messages}
+          canSend={!!myPlayer?.connected}
+          targets={view.players
+            .filter(p => p.playerId !== view.myPlayerId)
+            .map(p => ({ playerId: p.playerId, nickname: p.nickname, isBot: p.isBot }))}
+          onClose={() => setChatOpen(false)}
+        />
       )}
 
       <LedgerModal
@@ -808,6 +835,11 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 function OnlineSeatBadge({
   player,
   bubble,
+  activeProp,
+  canInteract,
+  interactionOpen,
+  onToggleInteraction,
+  onSendInteraction,
   side,
   squid,
   pos,
@@ -823,6 +855,11 @@ function OnlineSeatBadge({
 }: {
   player: PublicPlayerView;
   bubble?: ChatMessage;
+  activeProp?: InteractionId;
+  canInteract?: boolean;
+  interactionOpen?: boolean;
+  onToggleInteraction?: () => void;
+  onSendInteraction?: (propId: InteractionId) => void;
   side: 'left' | 'right';
   squid: TableStateView['squid'];
   pos: { top: string; left: string };
@@ -838,6 +875,7 @@ function OnlineSeatBadge({
 }) {
   const isFolded = player.status === 'folded';
   const cardsToShow = player.revealedCards;
+  const propMeta = activeProp ? INTERACTIONS.find(item => item.id === activeProp) : undefined;
 
   return (
     <div
@@ -863,7 +901,11 @@ function OnlineSeatBadge({
       )}
 
       <div
+        onClick={canInteract ? onToggleInteraction : undefined}
+        title={canInteract ? '点击发送互动道具' : undefined}
         className={`relative w-full min-w-[104px] sm:min-w-[132px] px-2.5 py-1.5 rounded-xl border text-center shadow-lg transition ${
+          canInteract ? 'cursor-pointer hover:border-amber-400/70' : ''
+        } ${
           isFolded
             ? 'bg-slate-900/70 border-slate-800'
             : isWinner
@@ -873,6 +915,33 @@ function OnlineSeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
+        {propMeta && (
+          <div
+            className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/95 text-slate-950 text-xs font-bold shadow-lg animate-bounce whitespace-nowrap"
+            role="status"
+          >
+            <span className="text-base leading-none">{propMeta.emoji}</span>
+            <span>{propMeta.effect}</span>
+          </div>
+        )}
+        {interactionOpen && onSendInteraction && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute -bottom-11 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-slate-900/95 border border-amber-400/70 shadow-xl whitespace-nowrap"
+          >
+            {INTERACTIONS.map(prop => (
+              <button
+                key={prop.id}
+                type="button"
+                title={prop.label}
+                onClick={() => onSendInteraction(prop.id)}
+                className="w-7 h-7 rounded-full hover:bg-slate-700 active:scale-90 flex items-center justify-center text-base transition"
+              >
+                {prop.emoji}
+              </button>
+            ))}
+          </div>
+        )}
         {bubble && (
           <div key={bubble.id} className="seat-chat-bubble" role="status" aria-label={player.nickname}>
             <span className="block truncate">{bubble.text}</span>

@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import {
   CHAT_MAX_LENGTH,
   DEEPSTACK_PROS,
+  INTERACTIONS,
   decideBotAction,
   estimateBotThinkMs,
   getSeatPositionsMap,
@@ -13,6 +14,7 @@ import {
   type TableStateView,
 } from '@texas/shared';
 import { PokerTable } from '../engine/table.js';
+import { BotReactions } from './BotReactions.js';
 import { HistoryStore } from './HistoryStore.js';
 
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
@@ -32,6 +34,7 @@ export interface RoomMember {
   playerToken: string;
   socketId: string | null;
   lastChatAt?: number;
+  lastInteractionAt?: number;
 }
 
 export interface RoomSession {
@@ -40,6 +43,7 @@ export interface RoomSession {
   table: PokerTable;
   members: Map<string, RoomMember>;
   bots: Map<string, DeepStackPro>;
+  reactions: BotReactions;
   tokenToPlayerId: Map<string, string>;
   socketToPlayerId: Map<string, string>;
   pendingRebuys: Map<string, { playerId: string; nickname: string; amount: number }>;
@@ -52,6 +56,7 @@ export interface RoomSession {
 
 const ROOM_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CHAT_COOLDOWN_MS = 800;
+const INTERACTION_COOLDOWN_MS = 900;
 
 export class RoomManager {
   private rooms = new Map<string, RoomSession>();
@@ -107,6 +112,7 @@ export class RoomManager {
         if (!hasSeated && !hasOnline) {
           this.clearTurnTimer(r);
           this.clearAutoStartTimer(r);
+          r.reactions.reset();
           this.rooms.delete(code);
         }
       }
@@ -133,6 +139,7 @@ export class RoomManager {
         table,
         members: new Map([[playerId, member]]),
         bots: new Map(),
+        reactions: new BotReactions(table, this.onChat),
         tokenToPlayerId: new Map([[newToken, playerId]]),
         socketToPlayerId: new Map([[socketId, playerId]]),
         pendingRebuys: new Map(),
@@ -194,6 +201,7 @@ export class RoomManager {
       table,
       members: new Map([[playerId, member]]),
       bots: new Map(),
+      reactions: new BotReactions(table, this.onChat),
       tokenToPlayerId: new Map([[playerToken, playerId]]),
       socketToPlayerId: new Map([[socketId, playerId]]),
       pendingRebuys: new Map(),
@@ -426,6 +434,7 @@ export class RoomManager {
 
     room.table.standUp(botPlayerId);
     room.bots.delete(botPlayerId);
+    room.reactions.remove(botPlayerId);
     this.recordHandIfCompleted(room);
     this.syncTimers(room);
     this.onStateChanged(room);
@@ -439,6 +448,7 @@ export class RoomManager {
       throw new Error('只有房主可以清空历史战绩');
     }
     this.historyStore.clear();
+    room.reactions.reset();
     this.onStateChanged(room);
     return room;
   }
@@ -460,11 +470,37 @@ export class RoomManager {
     this.onChat(room.roomCode, {
       id: randomBytes(8).toString('hex'), playerId, nickname: player.nickname, text, timestamp,
     });
+    room.reactions.chat(room.bots, text);
+  }
+
+  sendInteraction(socketId: string, targetPlayerId: string, propId: unknown): void {
+    const { room, playerId } = this.requireContext(socketId);
+    const member = room.members.get(playerId);
+    const sender = room.table.getPlayerById(playerId);
+    if (!sender?.connected || member?.socketId !== socketId) throw new Error('请先入座再互动');
+    if (targetPlayerId === playerId) throw new Error('不能对自己互动');
+    const target = room.table.getPlayerById(targetPlayerId);
+    if (!target) throw new Error('对方未入座');
+    const prop = INTERACTIONS.find(item => item.id === propId);
+    if (!prop) throw new Error('无效的互动道具');
+
+    const timestamp = Date.now();
+    if (member.lastInteractionAt !== undefined && timestamp - member.lastInteractionAt < INTERACTION_COOLDOWN_MS) {
+      throw new Error('互动太快，请稍后再试');
+    }
+    member.lastInteractionAt = timestamp;
+    this.onChat(room.roomCode, {
+      id: randomBytes(8).toString('hex'), playerId, nickname: sender.nickname, timestamp,
+      text: `${prop.emoji} ${prop.verb} ${target.nickname}`,
+      interaction: { targetPlayerId, propId: prop.id },
+    });
+    if (room.bots.has(targetPlayerId)) room.reactions.interaction(targetPlayerId, prop.id);
   }
 
   showCards(socketId: string, handId: number) {
     const { room, playerId } = this.requireContext(socketId);
     room.table.showCards(playerId, handId);
+    room.reactions.show(room.bots, playerId);
     this.onStateChanged(room);
     return { room, nickname: room.members.get(playerId)!.nickname };
   }
@@ -552,6 +588,7 @@ export class RoomManager {
     }
 
     room.table.standUp(targetPlayerId);
+    if (room.bots.delete(targetPlayerId)) room.reactions.remove(targetPlayerId);
     room.pendingRebuys.delete(targetPlayerId);
     const targetMember = room.members.get(targetPlayerId);
     const kickedSocketId = targetMember?.socketId ?? null;
@@ -604,6 +641,7 @@ export class RoomManager {
     }
     room.preflopAggressorId = null;
     room.table.startHand();
+    room.reactions.startHand();
   }
 
   private recordHandIfCompleted(room: RoomSession): void {

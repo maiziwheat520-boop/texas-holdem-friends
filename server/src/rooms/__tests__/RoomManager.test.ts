@@ -386,4 +386,67 @@ describe('RoomManager multiplayer flow', () => {
     expect(room.table.getPlayerById(m1.playerId)).toBeNull();
     expect(room.table.getPlayerById(m2.playerId)).not.toBeNull();
   });
+
+  it('supports table interactions with cooldown and triggers AI emotional reactions on props, chat, and showCards', () => {
+    vi.useFakeTimers();
+    try {
+      const chats: { roomCode: string; msg: { playerId: string; text: string; interaction?: { targetPlayerId: string; propId: string } } }[] = [];
+      const mgr = new RoomManager(() => {}, null, (roomCode, msg) => {
+        chats.push({ roomCode, msg });
+      });
+
+      const { room, member: host } = mgr.enterFixedTable('s1', '老张', '666');
+      mgr.sitDown('s1', 0, 2000);
+      mgr.addBot('s1');
+      const bot = room.table.getSeatedPlayers().find((p) => p.playerId.startsWith('bot_'))!;
+
+      // Validation checks
+      expect(() => mgr.sendInteraction('s1', host.playerId, 'flower')).toThrow('不能对自己互动');
+      expect(() => mgr.sendInteraction('s1', bot.playerId, 'bad_prop')).toThrow('无效的互动道具');
+
+      // Send flower to AI bot -> immediate broadcast + delayed happy AI reply
+      mgr.sendInteraction('s1', bot.playerId, 'flower');
+      expect(chats).toHaveLength(1);
+      expect(chats[0].msg.interaction).toEqual({ targetPlayerId: bot.playerId, propId: 'flower' });
+
+      // Cooldown blocks rapid second interaction
+      expect(() => mgr.sendInteraction('s1', bot.playerId, 'egg')).toThrow('互动太快');
+
+      vi.advanceTimersByTime(2000);
+      expect(chats.some((c) => c.msg.playerId === bot.playerId && c.msg.text.includes('开心'))).toBe(true);
+
+      // Send egg to AI bot after cooldown -> tilted AI reply
+      mgr.sendInteraction('s1', bot.playerId, 'egg');
+      vi.advanceTimersByTime(2000);
+      expect(chats.some((c) => c.msg.playerId === bot.playerId && c.msg.text.includes('蛋'))).toBe(true);
+
+      // Chat triggers AI reply
+      mgr.sendChat('s1', '别偷鸡啦！');
+      vi.advanceTimersByTime(2000);
+      expect(chats.some((c) => c.msg.playerId === bot.playerId && c.msg.text.includes('抓'))).toBe(true);
+
+      // Post-hand showCards with weak bluff hand when host won uncontested -> AI reacts to bluff
+      if (room.table.street === 'waiting' || room.table.street === 'showdown') {
+        mgr.startHand('s1');
+      }
+      const currentSeatPlayer = room.table.getSeatedPlayers().find((p) => p.seat === room.table.currentTurnSeat);
+      if (currentSeatPlayer?.playerId === host.playerId) {
+        mgr.applyAction('s1', room.table.handId, room.table.actionSeq, 'raise', 120);
+      }
+      if (room.table.street !== 'showdown') {
+        room.table.applyAction(bot.playerId, 'fold');
+      }
+      expect(room.table.street).toBe('showdown');
+      // Set host hole cards to weak 7-2 offsuit to verify bluff reaction
+      const hostSeat = room.table.getPlayerById(host.playerId)!;
+      hostSeat.holeCards = ['7s', '2h'];
+      const beforeShowCount = chats.length;
+      mgr.showCards('s1', room.table.handId);
+      vi.advanceTimersByTime(2000);
+      const afterShowBotMsgs = chats.slice(beforeShowCount).filter((c) => c.msg.playerId === bot.playerId);
+      expect(afterShowBotMsgs.some((c) => c.msg.text.includes('偷鸡'))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

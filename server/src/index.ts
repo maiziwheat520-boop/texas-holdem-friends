@@ -253,6 +253,15 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('send_interaction', (payload, ack) => {
+    try {
+      roomManager.sendInteraction(socket.id, payload?.targetPlayerId, payload?.propId);
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: err instanceof Error ? err.message : '互动失败' });
+    }
+  });
+
   socket.on('disconnect', () => {
     roomManager.handleDisconnect(socket.id);
   });

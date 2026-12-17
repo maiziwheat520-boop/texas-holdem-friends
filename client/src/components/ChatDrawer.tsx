@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Send, X } from 'lucide-react';
-import { CHAT_MAX_LENGTH, type ChatMessage } from '@texas/shared';
+import { CHAT_MAX_LENGTH, INTERACTIONS, type ChatMessage, type InteractionId } from '@texas/shared';
 import { getSocket } from '../lib/socket';
 
 const STICKERS = [
@@ -12,19 +12,30 @@ const PHRASES = [
   '承让承让', '手气太背了', '老板大气', '思考一下，别催',
 ];
 
+interface InteractionTarget {
+  playerId: string;
+  nickname: string;
+  isBot?: boolean;
+}
+
 interface ChatProps {
   messages: ChatMessage[];
   canSend: boolean;
+  targets: InteractionTarget[];
   onClose: () => void;
 }
 
-export function ChatDrawer({ messages, canSend, onClose }: ChatProps) {
+export function ChatDrawer({ messages, canSend, targets, onClose }: ChatProps) {
   const history = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
+  const [selectedTarget, setSelectedTarget] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const length = [...draft.trim()].length;
   const tooLong = length > CHAT_MAX_LENGTH;
+  const activeTargetId = targets.some(t => t.playerId === selectedTarget)
+    ? selectedTarget
+    : targets[0]?.playerId ?? '';
 
   useEffect(() => {
     const list = history.current;
@@ -42,6 +53,17 @@ export function ChatDrawer({ messages, canSend, onClose }: ChatProps) {
       if (err) setError('未收到发送确认，请检查网络');
       else if (!response.ok) setError(response.error || '发送失败');
       else if (!preset) setDraft(current => current === draft ? '' : current);
+    });
+  }
+
+  function sendInteraction(propId: InteractionId) {
+    if (!canSend || pending || !activeTargetId) return;
+    setPending(true);
+    setError(null);
+    getSocket().timeout(5000).emit('send_interaction', { targetPlayerId: activeTargetId, propId }, (err, response) => {
+      setPending(false);
+      if (err) setError('未收到互动确认，请检查网络');
+      else if (!response.ok) setError(response.error || '互动失败');
     });
   }
 
@@ -90,6 +112,40 @@ export function ChatDrawer({ messages, canSend, onClose }: ChatProps) {
                   </button>
                 ))}
               </div>
+              {targets.length > 0 && (
+                <>
+                  <h3 className="mt-3 mb-2 text-slate-400">桌面互动</h3>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {targets.map(t => (
+                      <button
+                        key={t.playerId}
+                        type="button"
+                        onClick={() => setSelectedTarget(t.playerId)}
+                        className={`px-2 py-1 rounded-lg border text-xs transition ${
+                          t.playerId === activeTargetId
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-semibold'
+                            : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {t.isBot ? `AI·${t.nickname}` : t.nickname}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {INTERACTIONS.map(prop => (
+                      <button
+                        key={prop.id}
+                        type="button"
+                        onClick={() => sendInteraction(prop.id)}
+                        className="rounded-lg bg-slate-800 py-2 px-1.5 text-slate-100 hover:bg-slate-700 active:bg-slate-600 flex items-center justify-center gap-1"
+                      >
+                        <span className="text-base">{prop.emoji}</span>
+                        <span>{prop.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </fieldset>
             {(error || tooLong) && (
               <p role="alert" className="px-3 py-1 text-xs text-rose-300">

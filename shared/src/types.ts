@@ -174,12 +174,29 @@ export interface TableStateView {
 
 export const CHAT_MAX_LENGTH = 80;
 
+export const INTERACTIONS = [
+  { id: 'flower', emoji: '🌹', label: '送花', effect: '收到鲜花', verb: '送花给' },
+  { id: 'egg', emoji: '🥚', label: '扔鸡蛋', effect: '被扔鸡蛋', verb: '扔鸡蛋给' },
+  { id: 'tomato', emoji: '🍅', label: '砸番茄', effect: '番茄命中', verb: '用番茄砸了' },
+  { id: 'cheers', emoji: '🍻', label: '干杯', effect: '干杯！', verb: '举杯敬' },
+  { id: 'clap', emoji: '👏', label: '鼓掌', effect: '掌声响起', verb: '鼓掌致敬' },
+  { id: 'sweat', emoji: '💧', label: '擦汗', effect: '擦擦汗', verb: '递了毛巾给' },
+] as const;
+
+export type InteractionId = typeof INTERACTIONS[number]['id'];
+
+export interface TableInteraction {
+  targetPlayerId: string;
+  propId: InteractionId;
+}
+
 export interface ChatMessage {
   id: string;
   playerId: string;
   nickname: string;
   text: string;
   timestamp: number;
+  interaction?: TableInteraction;
 }
 
 export interface ClientToServerEvents {
@@ -266,6 +283,11 @@ export interface ClientToServerEvents {
 
   send_chat: (
     payload: { text: string },
+    ack: (res: { ok: boolean; error?: string }) => void
+  ) => void;
+
+  send_interaction: (
+    payload: TableInteraction,
     ack: (res: { ok: boolean; error?: string }) => void
   ) => void;
 }
