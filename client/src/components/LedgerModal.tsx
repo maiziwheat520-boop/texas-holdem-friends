@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { History, Trash2, Trophy, X } from 'lucide-react';
-import type { LedgerEntry, RoomHistoryView } from '@texas/shared';
+import { formatWinnersTextZh, type LedgerEntry, type RoomHistoryView } from '@texas/shared';
 
 interface LedgerModalProps {
   open: boolean;
@@ -166,12 +166,12 @@ export function LedgerModal({
                     {history.recentHands.slice(0, 15).map((h, i) => (
                       <div
                         key={`${h.timestamp}-${i}`}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-800/60 border border-slate-800 text-[11px] flex items-center justify-between gap-2"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800/60 border border-slate-800 text-xs flex items-center justify-between gap-2"
                       >
-                        <span className="text-slate-400 shrink-0">
+                        <span className="text-slate-200 shrink-0">
                           #{h.handId} · 池 {h.totalPot}
                         </span>
-                        <span className="text-amber-200 truncate">{h.winnersText}</span>
+                        <span className="min-w-0 break-words text-right text-amber-200">{formatWinnersTextZh(h.winnersText)}</span>
                       </div>
                     ))}
                   </div>

@@ -11,7 +11,7 @@ body,
 
 .table-layout {
   container-type: size;
-  --seat-width: clamp(94px, 20vw, 124px);
+  --seat-width: clamp(100px, 20vw, 132px);
   --seat-edge: calc(var(--seat-width) / 2 + 3px);
 }
 
@@ -29,7 +29,7 @@ body,
   background: #e0f2fe;
   color: #0c4a6e;
   box-shadow: 0 2px 8px #0005;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 21px;
   pointer-events: none;
@@ -66,8 +66,10 @@ body,
   100% { opacity: 0; }
 }
 
-.table-layout .pot-winners {
-  max-height: 15cqh;
+.table-layout .pot-winners, .table-layout .table-feed {
+  /* Side seats are centered at 15% or --seat-edge. Leave 12px inside each seat. */
+  max-width: min(24rem, 100cqw - 2 * max(15cqw, var(--seat-edge)) - var(--seat-width) - 24px);
+  max-height: 100%;
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
@@ -80,14 +82,21 @@ body,
   --tw-translate-y: -100%;
 }
 
+/* The action pill and its gap must not move the bottom player's cards. */
+.table-seat[data-anchor="100%"] {
+  padding-bottom: 24px;
+}
+
+.table-seat[data-anchor="100%"] .seat-action {
+  position: absolute;
+  bottom: 0;
+}
+
 /* Keep the middle five cards clear of the two columns of seats. */
 @container (max-width: 610px) {
-  .board-cards, .pot-winners, .table-feed {
-    width: calc(100cqw - 2 * var(--seat-edge) - 6px);
-    max-width: 270px;
-  }
-
   .board-cards {
+    width: calc(100cqw - 2 * max(9cqw, var(--seat-edge)) - var(--seat-width) - 12px);
+    max-width: 270px;
     gap: 3px;
   }
 
@@ -99,9 +108,11 @@ body,
     padding: 2px;
     border-radius: 4px;
   }
+}
 
-  .pot-winners {
-    padding-inline: 2px;
+@container (max-width: 440px) {
+  .board-cards {
+    min-height: 64px;
   }
 }
 

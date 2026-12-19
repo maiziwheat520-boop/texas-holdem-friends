@@ -35,6 +35,7 @@ import {
 } from '@texas/shared';
 import { getSeatPositions } from '../lib/seatPositions';
 import { PlayingCard } from '../components/PlayingCard';
+import { ShowdownBanner } from '../components/ShowdownBanner';
 import { PracticeSetupModal, type PracticeSettings } from '../components/PracticeSetupModal';
 import { LedgerModal } from '../components/LedgerModal';
 import { TutorialDrawer } from '../components/TutorialDrawer';
@@ -492,7 +493,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
             className={`p-2 rounded-lg border text-xs flex items-center gap-1 transition ${
               settings.showHints
                 ? 'bg-sky-950/60 border-sky-700 text-sky-300'
-                : 'bg-slate-800 border-slate-700 text-slate-400'
+                : 'bg-slate-800 border-slate-700 text-slate-200'
             }`}
           >
             {settings.showHints ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
@@ -528,12 +529,6 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               <span>底池: {view.totalPot}</span>
             </div>
 
-            {actionFeed.length > 0 && view.street !== 'showdown' && (
-              <div className="table-feed text-xs text-emerald-200/85 bg-black/35 px-3 py-0.5 rounded-full truncate max-w-full">
-                {actionFeed.join('  →  ')}
-              </div>
-            )}
-
             <div className="board-cards flex items-center justify-center gap-1.5 sm:gap-2 min-h-[82px]">
               {Array.from({ length: 5 }).map((_, idx) => {
                 const card = view.communityCards[idx];
@@ -548,20 +543,20 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               })}
             </div>
 
-            {view.street === 'showdown' && view.lastWinners.length > 0 && (
-              <div className="pot-winners mt-1 px-3.5 py-1.5 rounded-xl bg-black/70 border border-amber-400/45 text-center max-w-sm">
-                {view.lastWinners.map((pot, i) => (
-                  <div key={i} className="text-xs sm:text-sm text-amber-200 leading-snug">
-                    {pot.winners.map((w) => (
-                      <span key={w.playerId} className="mx-1">
-                        <strong className="text-amber-400">{w.nickname}</strong> 赢 {w.amountWon}
-                        {w.handName ? ` (${w.handName})` : ''}
-                      </span>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="h-[min(15cqh,4rem)] w-full flex justify-center items-start">
+              {view.street === 'showdown' ? (
+                <ShowdownBanner pots={view.lastWinners} />
+              ) : actionFeed.length > 0 && (
+                <div className="table-feed rounded-lg bg-black/65 px-2 py-1 text-center text-xs font-semibold text-emerald-100 sm:text-sm">
+                  {actionFeed.map((entry, i) => (
+                    <span key={i} className="block sm:inline">
+                      {i > 0 && <span className="hidden sm:inline"> → </span>}
+                      {entry}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {seatPositions.map((pos, seatIdx) => {
@@ -596,8 +591,8 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
         </div>
       </main>
 
-      {/* Objective Context Strip (Pre-decision) & Post-decision Coaching Feedback */}
-      <div className="shrink-0 max-h-[23dvh] overflow-y-auto px-3 pb-1.5 flex flex-col items-center gap-1 max-w-2xl mx-auto w-full">
+      {/* Keep context and notices within the same space on every turn. */}
+      <div className="h-16 shrink-0 overflow-y-auto px-3 pb-1.5 flex flex-col justify-center items-center gap-1 max-w-2xl mx-auto w-full">
         {errorMsg && (
           <div className="w-full text-center text-xs px-3 py-1 rounded-lg bg-rose-950/80 border border-rose-700 text-rose-200">
             {errorMsg}
@@ -610,22 +605,22 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
           </div>
         )}
 
-        {isMyTurn && view.myHoleCards && (
-          <div className="w-full text-xs sm:text-sm px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 flex flex-wrap items-center justify-between gap-1">
+        {!errorMsg && view.myHoleCards && (
+          <div className="w-full text-xs sm:text-sm px-2 py-1 rounded-xl border border-slate-800 bg-slate-900/80 text-slate-200 flex flex-wrap items-center justify-between gap-1">
             <span className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
               <span>你的位置：{POSITION_DESC[myPosition]}</span>
             </span>
-            <span className="text-xs text-slate-400">
+            {!blindNotice && <span className="text-xs text-slate-200">
               {settings.showHints ? '整场对局结束后统一复盘评分' : '教练复盘已关闭'}
-            </span>
+            </span>}
           </div>
         )}
       </div>
 
       {/* Bottom Action Dock */}
-      <footer className="shrink-0 bg-slate-900/95 border-t border-slate-800 px-3 py-2.5">
-        <div className="max-w-2xl mx-auto">
+      <footer className="h-32 shrink-0 flex overflow-y-auto bg-slate-900/95 border-t border-slate-800 px-3 py-2.5">
+        <div className="w-full min-w-0 max-w-2xl m-auto">
           {view.street === 'showdown' || view.street === 'waiting' ? (
             <div className="flex items-center gap-2">
               {isHumanBusted ? (
@@ -745,7 +740,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
                 ) : (
                   <button
                     disabled
-                    className="py-3.5 rounded-xl font-bold text-base bg-slate-800 text-slate-500 border border-slate-700"
+                    className="py-3.5 rounded-xl font-bold text-base bg-slate-800 text-slate-200 border border-slate-700"
                   >
                     不可加注
                   </button>
@@ -753,7 +748,7 @@ export default function PracticeApp({ onExit }: { onExit?: () => void }) {
               </div>
             </div>
           ) : (
-            <div className="py-2.5 text-center text-xs text-slate-400">
+            <div role="status" className="py-2.5 text-center text-sm font-medium text-slate-200">
               等待其他玩家行动中…
             </div>
           )}
@@ -858,7 +853,7 @@ function SeatBadge({
       )}
 
       <div
-        className={`relative w-full min-w-[104px] sm:min-w-[132px] px-2.5 py-1.5 rounded-xl border text-center shadow-lg transition ${
+        className={`relative w-full min-w-0 px-1 sm:px-2 py-1.5 rounded-xl border text-center shadow-lg transition ${
           isFolded
             ? 'bg-slate-900/70 border-slate-800'
             : isWinner
@@ -868,19 +863,19 @@ function SeatBadge({
             : 'bg-slate-900/90 border-slate-700'
         }`}
       >
-        <div className={`flex items-center justify-center gap-1 text-xs sm:text-sm font-semibold leading-tight ${isFolded ? 'text-slate-400' : 'text-slate-100'}`}>
-          {pro && <span style={{ backgroundColor: pro.themeColor }} className="rounded px-1 text-[11px] font-black leading-4 text-white">{pro.badge}</span>}
-          <span className="truncate">{player.nickname}</span>
+        <div className={`flex items-center justify-center gap-1 text-xs sm:text-sm font-semibold leading-tight ${isFolded ? 'text-slate-200' : 'text-slate-100'}`}>
+          {pro && <span style={{ backgroundColor: pro.themeColor }} className="shrink-0 rounded px-1 text-xs font-black leading-4 text-white">{pro.badge}</span>}
+          <span className="min-w-0 truncate" title={player.nickname}>{player.nickname}</span>
         </div>
-        <div className="text-xs leading-4 text-slate-300" title={pro?.tagline}>
-          <span className="text-emerald-300">{positionTag}</span>
+        <div className="text-xs leading-4 text-slate-200" title={pro?.tagline}>
+          <span className="text-emerald-200">{positionTag}</span>
           {pro && <span> {styleLabels[pro.style]}<span className="hidden lg:inline"> · {pro.title}</span></span>}
         </div>
         <div className="text-sm sm:text-base font-bold text-amber-300">
           {player.stack > 0 ? (
             <>
               {player.stack}{' '}
-              <span className="text-xs font-normal text-slate-400">
+              <span className="text-xs font-normal text-slate-200">
                 ({Math.round(player.stack / Math.max(1, bigBlind))}BB)
               </span>
             </>
@@ -894,17 +889,17 @@ function SeatBadge({
         <SquidBadge squid={squid} playerId={player.playerId} />
         <div className="absolute -top-2 -right-1 flex gap-0.5">
           {isDealer && (
-            <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center shadow">
+            <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-xs font-black flex items-center justify-center shadow">
               D
             </span>
           )}
           {isSB && !isDealer && (
-            <span className="px-1 h-4 rounded-full bg-sky-500 text-white text-[9px] font-bold flex items-center justify-center">
+            <span className="px-1 h-4 rounded-full bg-sky-700 text-white text-xs font-bold flex items-center justify-center">
               SB
             </span>
           )}
           {isBB && (
-            <span className="px-1 h-4 rounded-full bg-purple-600 text-white text-[9px] font-bold flex items-center justify-center">
+            <span className="px-1 h-4 rounded-full bg-purple-700 text-white text-xs font-bold flex items-center justify-center">
               BB
             </span>
           )}
@@ -912,7 +907,7 @@ function SeatBadge({
       </div>
 
       {(!cardsToShow || isHuman) && (player.betThisStreet > 0 || player.lastAction) && (
-        <div className="px-2.5 py-0.5 rounded-full bg-black/75 border border-slate-700 text-xs font-medium text-slate-100 whitespace-nowrap">
+        <div className="seat-action px-1.5 py-0.5 rounded-full bg-slate-950 border border-slate-600 text-xs font-semibold text-emerald-100 whitespace-nowrap">
           {player.lastAction ? ACTION_LABEL[player.lastAction] : ''}
           {player.betThisStreet > 0 ? ` ${player.betThisStreet}` : ''}
         </div>

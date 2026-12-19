@@ -21,10 +21,10 @@ const HANDS = RANKS.flatMap((rowRank, row) =>
 );
 
 const TIERS = {
-  premium: { label: '强牌开池', color: 'bg-amber-400 text-slate-950', action: '加注开池，面对宽范围加注可考虑价值 3-Bet。' },
-  open: { label: '标准开池', color: 'bg-emerald-400 text-emerald-950', action: '前面都弃牌时，正常加注开池。' },
-  mixed: { label: '混合开池', color: 'bg-sky-300 text-sky-950', action: '后面的人常弃牌时可偷盲，常被再加注时收紧。' },
-  fold: { label: '常规弃牌', color: 'bg-slate-800 text-slate-400', action: '通常直接弃牌，等更好的机会。' },
+  premium: { label: '强牌开池', color: 'bg-amber-300 text-slate-950', action: '加注开池，面对宽范围加注可考虑价值 3-Bet。' },
+  open: { label: '标准开池', color: 'bg-emerald-300 text-slate-950', action: '前面都弃牌时，正常加注开池。' },
+  mixed: { label: '混合开池', color: 'bg-sky-200 text-slate-950', action: '后面的人常弃牌时可偷盲，常被再加注时收紧。' },
+  fold: { label: '常规弃牌', color: 'bg-slate-800 text-slate-100', action: '通常直接弃牌，等更好的机会。' },
 };
 type Tier = keyof typeof TIERS;
 
@@ -116,10 +116,10 @@ function RangeChart() {
   const tier = TIERS[position.tiers[selected]];
 
   return (
-    <section className="space-y-2.5 text-xs text-slate-300">
+    <section className="space-y-2.5 text-xs text-slate-200">
       <div className="flex items-center justify-between">
         <h3 className="font-bold text-sm text-white">翻前开池范围</h3>
-        <span className="text-[11px] text-slate-400">6–9 人桌 · 100BB · 前面都弃牌</span>
+        <span className="text-xs text-slate-200">6–9 人桌 · 100BB · 前面都弃牌</span>
       </div>
       <div className="grid grid-cols-5 gap-1" role="group" aria-label="选择位置">
         {POSITIONS.map((seat) => (
@@ -135,7 +135,7 @@ function RangeChart() {
             }`}
           >
             <span className="block font-bold">{seat.id}</span>
-            <span className="text-[11px]">{seat.name} {seat.percent}%</span>
+            <span className="text-xs">{seat.name} {seat.percent}%</span>
           </button>
         ))}
       </div>
@@ -143,7 +143,7 @@ function RangeChart() {
         <strong className="text-emerald-300">{position.id} 约开 {position.percent}%</strong>
         <span className="ml-2">{position.tip}</span>
       </p>
-      <div className="flex justify-between text-[11px]">
+      <div className="flex flex-wrap justify-between gap-1 text-xs">
         {Object.values(TIERS).map(({ label, color }) => (
           <span key={label} className="flex items-center gap-1">
             <span className={`h-2.5 w-2.5 rounded-sm ${color}`} />
@@ -151,51 +151,54 @@ function RangeChart() {
           </span>
         ))}
       </div>
-      <div
-        role="group"
-        aria-label="起手牌，使用方向键切换"
-        className="grid w-full grid-cols-[repeat(13,minmax(0,1fr))] gap-px sm:gap-0.5"
-      >
-        {HANDS.map((code, index) => {
-          const { color, label } = TIERS[position.tiers[index]];
-          return (
-            <button
-              type="button"
-              key={code}
-              aria-label={`${code}，${label}`}
-              aria-pressed={selected === index}
-              tabIndex={selected === index ? 0 : -1}
-              onClick={() => setSelected(index)}
-              onKeyDown={(event) => {
-                const step = ARROW_STEPS[event.key];
-                if (!step) return;
-                event.preventDefault();
-                const next = index + step;
-                const target = event.currentTarget.parentElement?.children[next];
-                if (target instanceof HTMLButtonElement) {
-                  setSelected(next);
-                  target.focus();
-                }
-              }}
-              className={`aspect-square w-full min-w-0 rounded-[3px] text-[9px] sm:text-[10px] leading-none font-semibold ${color} ${
-                selected === index ? 'ring-2 ring-inset ring-white outline outline-1 outline-slate-950 z-10' : 'hover:brightness-125'
-              }`}
-            >
-              {code}
-            </button>
-          );
-        })}
+      <p className="text-center text-xs text-emerald-200 min-[480px]:hidden">左右滑动查看完整矩阵</p>
+      <div className="overflow-x-auto pb-1">
+        <div
+          role="group"
+          aria-label="起手牌，使用方向键切换"
+          className="grid w-full min-w-[440px] grid-cols-[repeat(13,minmax(0,1fr))] gap-px sm:gap-0.5"
+        >
+          {HANDS.map((code, index) => {
+            const { color, label } = TIERS[position.tiers[index]];
+            return (
+              <button
+                type="button"
+                key={code}
+                aria-label={`${code}，${label}`}
+                aria-pressed={selected === index}
+                tabIndex={selected === index ? 0 : -1}
+                onClick={() => setSelected(index)}
+                onKeyDown={(event) => {
+                  const step = ARROW_STEPS[event.key];
+                  if (!step) return;
+                  event.preventDefault();
+                  const next = index + step;
+                  const target = event.currentTarget.parentElement?.children[next];
+                  if (target instanceof HTMLButtonElement) {
+                    setSelected(next);
+                    target.focus();
+                  }
+                }}
+                className={`aspect-square w-full min-w-0 rounded-[3px] text-[11px] sm:text-xs leading-none font-semibold ${color} ${
+                  selected === index ? 'ring-2 ring-inset ring-white outline outline-1 outline-slate-950 z-10' : 'hover:brightness-125'
+                }`}
+              >
+                {code}
+              </button>
+            );
+          })}
+        </div>
       </div>
       <div aria-live="polite" className="rounded-xl border border-slate-700 bg-slate-800/70 p-3 space-y-1.5 leading-relaxed">
         <div className="flex items-center gap-2">
           <strong className="text-base text-white">{hand}</strong>
-          <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${tier.color}`}>{tier.label}</span>
-          <span className="ml-auto text-slate-400">{position.id} · {position.name}</span>
+          <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${tier.color}`}>{tier.label}</span>
+          <span className="ml-auto text-slate-200">{position.id} · {position.name}</span>
         </div>
         <p className="text-slate-100">{tier.action}</p>
         <p>{describeHand(hand)}</p>
       </div>
-      <p className="text-[11px] leading-relaxed text-slate-400">
+      <p className="text-xs leading-relaxed text-slate-200">
         点格子查建议。T 代表 10，s 同花，o 杂色，对角线是口袋对。开池率按组合数估算，混合牌按一半频率计入。已有加注时需另作判断。
       </p>
     </section>
@@ -323,7 +326,7 @@ function TutorialContent({ onClose }: Pick<TutorialDrawerProps, 'onClose'>) {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-      <div className="w-full max-w-lg h-full bg-slate-900 border-l border-slate-700 p-3 sm:p-5 shadow-2xl flex flex-col">
+      <div className="w-full min-w-0 max-w-lg h-full bg-slate-900 border-l border-slate-700 p-3 sm:p-5 shadow-2xl flex flex-col">
         <div className="flex items-center justify-between mb-2 pb-2 border-b border-slate-800">
           <h2 className="flex items-center gap-2 text-base sm:text-lg font-bold text-white">
             <BookOpen className="w-5 h-5 text-emerald-400" />

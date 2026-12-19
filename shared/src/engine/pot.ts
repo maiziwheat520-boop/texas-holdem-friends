@@ -1,4 +1,5 @@
 import solver from 'pokersolver';
+import { formatHandNameZh } from './handName.js';
 import type { Card, PotInfo, WinnerInfo } from '../types.js';
 
 const { Hand } = solver;
@@ -129,7 +130,7 @@ export function distributePots(
         playerId: w.player.playerId,
         nickname: w.player.nickname,
         amountWon: won,
-        handName: w.hand.descr || w.hand.name,
+        handName: formatHandNameZh(w.hand.descr || w.hand.name),
         revealedCards: w.player.holeCards,
       });
     }

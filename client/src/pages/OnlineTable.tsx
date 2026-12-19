@@ -29,6 +29,7 @@ import { SquidBadge, SquidBanner } from '../components/SquidBanner';
 import { SquidSettings } from '../components/SquidSettings';
 import { getSocket } from '../lib/socket';
 import { PlayingCard } from '../components/PlayingCard';
+import { ShowdownBanner } from '../components/ShowdownBanner';
 import { LedgerModal } from '../components/LedgerModal';
 import { RebuyModal } from '../components/RebuyModal';
 import { ChatDrawer } from '../components/ChatDrawer';
@@ -219,7 +220,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             {view.config.smallBlind}/{view.config.bigBlind} · #{view.handId}
           </span>
           {view.isPaused && (
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-700">
+            <span className="text-xs px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-700">
               已暂停
             </span>
           )}
@@ -284,7 +285,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             <MessageSquare className="w-4 h-4" />
             <span className="hidden sm:inline">聊天 / 表情</span>
             {unreadChat > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 min-w-4 px-1 h-4 rounded-full bg-rose-700 text-white text-xs font-bold flex items-center justify-center">
                 {unreadChat > 99 ? '99+' : unreadChat}
               </span>
             )}
@@ -298,7 +299,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             >
               <Settings className="w-4 h-4" />
               {view.pendingRebuys.length > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-4 px-1 h-4 rounded-full bg-amber-500 text-slate-950 text-xs font-black flex items-center justify-center">
                   {view.pendingRebuys.length}
                 </span>
               )}
@@ -308,7 +309,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
           <button
             onClick={handleExit}
             title="退出牌桌"
-            className="p-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 hover:text-rose-300"
+            className="p-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:text-rose-300"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -339,20 +340,9 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               })}
             </div>
 
-            {view.street === 'showdown' && view.lastWinners.length > 0 && (
-              <div className="pot-winners mt-1 px-3.5 py-1.5 rounded-xl bg-black/70 border border-amber-400/45 text-center max-w-sm">
-                {view.lastWinners.map((pot, i) => (
-                  <div key={i} className="text-xs sm:text-sm text-amber-200 leading-snug">
-                    {pot.winners.map((w) => (
-                      <span key={w.playerId} className="mx-1">
-                        <strong className="text-amber-400">{w.nickname}</strong> 赢 {w.amountWon}
-                        {w.handName ? ` (${w.handName})` : ''}
-                      </span>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="h-[min(15cqh,4rem)] w-full flex justify-center items-start">
+              {view.street === 'showdown' && <ShowdownBanner pots={view.lastWinners} />}
+            </div>
           </div>
 
           {/* 9 Seats rotated so current player sits at bottom */}
@@ -428,22 +418,22 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
       {/* Error Strip */}
       {errorMsg && (
-        <div className="shrink-0 px-3 pb-1 flex justify-center">
-          <div className="text-xs px-3 py-1 rounded-lg bg-rose-950/85 border border-rose-700 text-rose-200">
+        <div role="alert" className="pointer-events-none fixed inset-x-0 top-2 z-50 px-3 flex justify-center">
+          <div className="text-xs px-3 py-1 rounded-lg bg-rose-950 border border-rose-700 text-rose-200">
             {errorMsg}
           </div>
         </div>
       )}
 
       {/* Bottom Action Dock */}
-      <footer className="shrink-0 bg-slate-900/95 border-t border-slate-800 px-3 py-2.5">
-        <div className="max-w-2xl mx-auto">
+      <footer className="h-32 shrink-0 flex overflow-y-auto bg-slate-900/95 border-t border-slate-800 px-3 py-2.5">
+        <div className="w-full min-w-0 max-w-2xl m-auto">
           {view.street === 'showdown' && view.myHoleCards && myPlayer && !myPlayer.cardsPublic && (
             <div className="mb-2 flex items-center justify-center gap-3">
               <div className="flex gap-1">
                 {view.myHoleCards.map(card => <PlayingCard key={card} card={card} size="xs" />)}
               </div>
-              <span className="text-xs text-slate-300">仅自己可见</span>
+              <span className="text-xs text-slate-200">仅自己可见</span>
               <button
                 type="button"
                 onClick={() => getSocket().emit('show_cards', { handId: view.handId }, (res) => {
@@ -456,14 +446,14 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             </div>
           )}
           {view.mySeat === null ? (
-            <div className="py-2 text-center text-xs text-slate-400">
+            <div className="py-2 text-center text-xs text-slate-200">
               点击桌边任意 <span className="text-emerald-300 font-semibold">+ 坐下</span> 空位加入牌局
             </div>
           ) : view.street === 'waiting' || view.street === 'showdown' ? (
             <div className="flex items-center gap-2">
               <button
                 onClick={handleStandUp}
-                className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                className="px-2 sm:px-4 shrink-0 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
               >
                 站起离座
               </button>
@@ -475,7 +465,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                         if (!res.ok) showError(res.error || '添加电脑失败');
                       })
                     }
-                    className="px-3 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center gap-1 shrink-0"
+                    className="px-2 sm:px-3 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center gap-1 shrink-0"
                   >
                     <Bot className="w-4 h-4" />
                     <span>+ 加电脑</span>
@@ -483,7 +473,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                   {botPlayers.length > 0 && (
                     <button
                       onClick={handleRemoveLastBot}
-                      className="px-3 py-3 rounded-xl bg-rose-900/80 hover:bg-rose-800 border border-rose-700/60 text-rose-100 font-semibold text-sm shrink-0"
+                      className="px-2 sm:px-3 py-3 rounded-xl bg-rose-900/80 hover:bg-rose-800 border border-rose-700/60 text-rose-100 font-semibold text-sm shrink-0"
                     >
                       - 减电脑
                     </button>
@@ -497,11 +487,12 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                     className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{view.street === 'waiting' ? '开始发牌' : '立即开始下一手'}</span>
+                    <span className="sm:hidden">{view.street === 'waiting' ? '发牌' : '下一手'}</span>
+                    <span className="hidden sm:inline">{view.street === 'waiting' ? '开始发牌' : '立即开始下一手'}</span>
                   </button>
                 </>
               ) : (
-                <div className="flex-1 py-3 text-center text-xs text-slate-400">
+                <div className="flex-1 py-3 text-center text-xs text-slate-200">
                   {view.players.filter((p) => p.stack > 0).length < 2
                     ? '等待至少 2 位有筹码的玩家入座…'
                     : view.isPaused
@@ -598,7 +589,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                 ) : (
                   <button
                     disabled
-                    className="py-3.5 rounded-xl font-bold text-base bg-slate-800 text-slate-500 border border-slate-700"
+                    className="py-3.5 rounded-xl font-bold text-base bg-slate-800 text-slate-200 border border-slate-700"
                   >
                     不可加注
                   </button>
@@ -606,7 +597,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
               </div>
             </div>
           ) : (
-            <div className="py-2.5 text-center text-xs text-slate-400">
+            <div role="status" className="py-2.5 text-center text-sm font-medium text-slate-200">
               等待其他玩家行动中…
             </div>
           )}
@@ -663,12 +654,12 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
             {/* Pending Rebuys */}
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-400 flex items-center gap-1">
+              <div className="text-xs font-semibold text-slate-200 flex items-center gap-1">
                 <Bell className="w-3.5 h-3.5 text-amber-400" />
                 <span>待审批补码 ({view.pendingRebuys.length})</span>
               </div>
               {view.pendingRebuys.length === 0 ? (
-                <div className="text-xs text-slate-500 py-2">暂无补码申请</div>
+                <div className="text-xs text-slate-200 py-2">暂无补码申请</div>
               ) : (
                 view.pendingRebuys.map((req) => (
                   <div
@@ -704,7 +695,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
             {/* Pause & Blinds */}
             <div className="space-y-2 border-t border-slate-800 pt-3">
-              <div className="text-xs font-semibold text-slate-400">盲注与节奏（下局生效）</div>
+              <div className="text-xs font-semibold text-slate-200">盲注与节奏（下局生效）</div>
               <div className="grid grid-cols-4 gap-1.5">
                 {[10, 20, 50, 100].map((bb) => (
                   <button
@@ -746,7 +737,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
             {/* Bot Controls */}
             <div className="space-y-2 border-t border-slate-800 pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400 flex items-center gap-1">
+                <span className="text-xs font-semibold text-slate-200 flex items-center gap-1">
                   <Bot className="w-3.5 h-3.5 text-sky-400" />
                   <span>电脑陪练 (AI)</span>
                 </span>
@@ -766,7 +757,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
 
             {/* Kick Seated Players */}
             <div className="space-y-2 border-t border-slate-800 pt-3">
-              <div className="text-xs font-semibold text-slate-400">在座玩家</div>
+              <div className="text-xs font-semibold text-slate-200">在座玩家</div>
               {view.players
                 .filter((p) => p.playerId !== view.myPlayerId)
                 .map((p) => (
@@ -779,7 +770,7 @@ export function OnlineTable({ session, onLeave }: OnlineTableProps) {
                         {p.nickname} ({p.stack})
                       </span>
                       {p.isBot && (
-                        <span className="text-[10px] px-1 py-0.5 rounded bg-sky-900/70 text-sky-300 border border-sky-700/60">
+                        <span className="text-xs px-1 py-0.5 rounded bg-sky-900/70 text-sky-300 border border-sky-700/60">
                           AI
                         </span>
                       )}
@@ -903,7 +894,7 @@ function OnlineSeatBadge({
       <div
         onClick={canInteract ? onToggleInteraction : undefined}
         title={canInteract ? '点击发送互动道具' : undefined}
-        className={`relative w-full min-w-[104px] sm:min-w-[132px] px-2.5 py-1.5 rounded-xl border text-center shadow-lg transition ${
+        className={`relative w-full min-w-0 px-1 sm:px-2 py-1.5 rounded-xl border text-center shadow-lg transition ${
           canInteract ? 'cursor-pointer hover:border-amber-400/70' : ''
         } ${
           isFolded
@@ -960,22 +951,22 @@ function OnlineSeatBadge({
             ×
           </button>
         )}
-        <div className="text-xs sm:text-sm font-semibold text-slate-100 truncate max-w-[116px] mx-auto">
+        <div className="flex min-w-0 items-center justify-center gap-1 text-xs sm:text-sm font-semibold text-slate-100">
           {player.isBot && (
-            <span className="mr-1 text-[10px] px-1 py-0.2 rounded bg-sky-900/80 text-sky-300 border border-sky-700/60">
+            <span className="shrink-0 text-xs px-1 rounded bg-sky-900/80 text-sky-300 border border-sky-700/60">
               AI
             </span>
           )}
-          {player.nickname}
+          <span className="min-w-0 truncate" title={player.nickname}>{player.nickname}</span>
           {!player.connected && !player.isBot && (
-            <span className="ml-1 text-[10px] text-rose-400">(离线)</span>
+            <span className="shrink-0 text-xs text-rose-200">(离线)</span>
           )}
         </div>
         <div className="text-sm sm:text-base font-bold text-amber-300">
           {player.stack > 0 ? (
             <>
               {player.stack}{' '}
-              <span className="text-xs font-normal text-slate-400">
+              <span className="text-xs font-normal text-slate-200">
                 ({Math.round(player.stack / Math.max(1, bigBlind))}BB)
               </span>
             </>
@@ -989,17 +980,17 @@ function OnlineSeatBadge({
         <SquidBadge squid={squid} playerId={player.playerId} />
         <div className="absolute -top-2 -right-1 flex gap-0.5">
           {isDealer && (
-            <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center shadow">
+            <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-xs font-black flex items-center justify-center shadow">
               D
             </span>
           )}
           {isSB && !isDealer && (
-            <span className="px-1 h-4 rounded-full bg-sky-500 text-white text-[9px] font-bold flex items-center justify-center">
+            <span className="px-1 h-4 rounded-full bg-sky-700 text-white text-xs font-bold flex items-center justify-center">
               SB
             </span>
           )}
           {isBB && (
-            <span className="px-1 h-4 rounded-full bg-purple-600 text-white text-[9px] font-bold flex items-center justify-center">
+            <span className="px-1 h-4 rounded-full bg-purple-700 text-white text-xs font-bold flex items-center justify-center">
               BB
             </span>
           )}
@@ -1007,7 +998,7 @@ function OnlineSeatBadge({
       </div>
 
       {(!cardsToShow || isSelf) && (player.betThisStreet > 0 || player.lastAction || turnSecondsLeft !== null) && (
-        <div className="px-2.5 py-0.5 rounded-full bg-black/75 border border-slate-700 text-xs font-medium text-slate-100 whitespace-nowrap flex items-center gap-1.5">
+        <div className="seat-action px-1.5 py-0.5 rounded-full bg-slate-950 border border-slate-600 text-xs font-semibold text-emerald-100 whitespace-nowrap flex items-center gap-1.5">
           {(player.betThisStreet > 0 || player.lastAction) && (
             <span>
               {player.lastAction ? ACTION_LABEL[player.lastAction] : ''}
@@ -1015,7 +1006,7 @@ function OnlineSeatBadge({
             </span>
           )}
           {turnSecondsLeft !== null && (
-            <span className="text-emerald-400 font-bold">{turnSecondsLeft}s</span>
+            <span className="text-emerald-200 font-bold">{turnSecondsLeft}s</span>
           )}
         </div>
       )}

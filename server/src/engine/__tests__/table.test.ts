@@ -6,6 +6,8 @@ import {
   decideBotAction,
   analyzeSituationForCoach,
   evaluateUserDecision,
+  formatHandNameZh,
+  formatWinnersTextZh,
 } from '@texas/shared';
 
 const DEFAULT_CONFIG: RoomConfig = {
@@ -32,6 +34,23 @@ function makeDeck(prefixCards: Card[]): Card[] {
   }
   return [...prefixCards, ...rest];
 }
+
+describe('showdown hand labels', () => {
+  it('normalizes solver names and descriptions to Chinese categories', () => {
+    expect([
+      'Royal Flush', 'Straight Flush, Ks High', "Four of a Kind, 9's",
+      "Full House, A's over K's", 'Flush, As High', 'Straight, Wheel',
+      "Three of a Kind, 8's", "Two Pair, A's & K's", 'Pair', 'High Card', 'A High', '两对',
+    ].map(formatHandNameZh)).toEqual([
+      '皇家同花顺', '同花顺', '四条', '葫芦', '同花', '顺子', '三条', '两对', '一对', '高牌', '高牌', '两对',
+    ]);
+  });
+
+  it('localizes old history entries without translating nicknames or adding a hand to refunds', () => {
+    expect(formatWinnersTextZh("Flush +120(Two Pair, A's & K's)，小王 +80(10 High)，Bob +20"))
+      .toBe('Flush +120(两对)，小王 +80(高牌)，Bob +20');
+  });
+});
 
 describe('calculatePots', () => {
   it('splits main pot and multiple side pots accurately', () => {
@@ -122,6 +141,7 @@ describe('PokerTable state machine', () => {
     expect(table.getPlayerById('p1')!.stack).toBe(300);
     expect(table.getPlayerById('p2')!.stack).toBe(400);
     expect(table.getPlayerById('p0')!.stack).toBe(200);
+    expect(table.lastWinners.map(pot => pot.winners[0].handName)).toEqual(['一对', '一对', undefined]);
   });
 
   it('awards odd chip clockwise from dealer left on tied split', () => {
@@ -146,6 +166,7 @@ describe('PokerTable state machine', () => {
     // So seat 2 gets 4, seat 0 gets 3!
     expect(table.getPlayerById('p2')!.stack).toBe(101); // 100 - 3 + 4
     expect(table.getPlayerById('p0')!.stack).toBe(3);   // 0 + 3
+    expect(table.lastWinners[0].winners.map(w => w.handName)).toEqual(['皇家同花顺', '皇家同花顺']);
   });
 
   it('does not re-open betting for already-acted players after a short all-in', () => {

@@ -6,7 +6,7 @@ export function SquidBadge({ squid, playerId }: { squid?: SquidRoundState; playe
   const count = squid.counts[playerId];
   const multiplier = squid.multipliers[playerId];
   return (
-    <div className="flex items-center justify-center gap-1 text-[10px] font-semibold leading-[14px] text-emerald-200 tabular-nums">
+    <div className="flex items-center justify-center gap-1 text-xs font-semibold leading-[14px] text-emerald-200 tabular-nums">
       🦑×{count}
       {count === 0 && squidRoundInProgress(squid) && (
         <span className="rounded bg-rose-900 px-1 text-rose-100">0鱼</span>
@@ -34,7 +34,7 @@ export function SquidBanner({ view }: { view: TableStateView }) {
   }
 
   return (
-    <aside className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-slate-800 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-300 tabular-nums sm:text-xs">
+    <aside className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-slate-800 bg-slate-900/60 px-2 py-1 text-xs text-slate-200 tabular-nums">
       {config.enabled && (
         <>
           <strong className="text-emerald-300">🦑 {deepstack ? 'DeepStack' : '经典'} · 第 {squid.roundNumber} 轮</strong>

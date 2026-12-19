@@ -1,4 +1,5 @@
 import solver from 'pokersolver';
+import { formatHandNameZh } from './handName.js';
 
 const { Hand } = solver;
 const ranks = '23456789TJQKA';
@@ -131,9 +132,7 @@ export function evaluatePostflopHand(holeCards: string[], communityCards: string
   }
 
   if (solved.rank >= 7) {
-    const label = solved.rank === 7 ? '葫芦' : solved.rank === 8 ? '四条' :
-      solved.descr.startsWith('Royal') ? '皇家同花顺' : '同花顺';
-    return result('full_house_plus', label, 0.97);
+    return result('full_house_plus', formatHandNameZh(solved.descr || solved.name), 0.97);
   }
   if (solved.rank === 6) {
     const suit = communityCards.find(c => communityCards.filter(b => b[1] === c[1]).length >= 3)![1];

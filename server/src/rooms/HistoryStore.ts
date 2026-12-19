@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type {
-  HistoricalHandSummary,
-  HistoricalPlayerStats,
-  RoomHistoryView,
-  WinnerInfo,
+import {
+  formatHandNameZh,
+  type HistoricalHandSummary,
+  type HistoricalPlayerStats,
+  type RoomHistoryView,
+  type WinnerInfo,
 } from '@texas/shared';
 
 interface PersistedData {
@@ -34,7 +35,7 @@ export class HistoryStore {
     for (const pot of params.winners) {
       for (const w of pot.winners) {
         winnerNames.add(w.playerId);
-        parts.push(`${w.nickname} +${w.amountWon}${w.handName ? `(${w.handName})` : ''}`);
+        parts.push(`${w.nickname} +${w.amountWon}${w.handName ? `(${formatHandNameZh(w.handName)})` : ''}`);
       }
     }
 
